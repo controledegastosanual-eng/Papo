@@ -15,7 +15,10 @@ service cloud.firestore {
         && request.resource.data.membros.size() == 2
         && chatId == request.resource.data.membros[0] + '_' + request.resource.data.membros[1];
       allow update: if request.auth != null && request.auth.uid in resource.data.membros
-        && request.resource.data.membros == resource.data.membros;
+        && request.resource.data.membros == resource.data.membros
+        && (!('prova' in resource.data)
+            || (request.resource.data.prova == resource.data.prova
+                && request.resource.data.piv == resource.data.piv));
 
       match /msgs/{msgId} {
         allow read: if request.auth != null
@@ -23,9 +26,11 @@ service cloud.firestore {
         allow create: if request.auth != null
           && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.membros
           && request.resource.data.de == request.auth.uid
-          && request.resource.data.texto is string
-          && request.resource.data.texto.size() > 0
-          && request.resource.data.texto.size() <= 2000;
+          && request.resource.data.keys().hasOnly(['de', 'c', 'iv', 't'])
+          && request.resource.data.c is bytes
+          && request.resource.data.c.size() <= 900000
+          && request.resource.data.iv is bytes
+          && request.resource.data.iv.size() == 12;
       }
     }
   }

@@ -41,6 +41,15 @@ header button{background:none;border:0;color:#fff;font-size:17px;padding:4px 10p
 #login button{width:100%;padding:12px;margin-top:10px;font-size:16px;border-radius:8px;border:0;background:none;color:#5b3cc4;font-weight:bold}
 #login #entrar{background:#5b3cc4;color:#fff}
 #aviso{color:#b00020;font-size:14px;margin-top:8px;min-height:18px}
+.oculta{display:none!important}
+#trava{flex:1;overflow-y:auto;background:#f4f2fa;padding:24px;text-align:center}
+#trava p{margin-bottom:12px;line-height:1.4}
+#trava input{width:100%;padding:12px;margin-bottom:10px;font-size:16px;border:1px solid #ccc;border-radius:8px}
+#abrir{width:100%;padding:12px;border:0;border-radius:8px;background:#5b3cc4;color:#fff;font-size:16px}
+#taviso{color:#b00020;min-height:20px;margin-top:10px}
+.balao img{display:block;max-width:100%;border-radius:8px}
+.balao a{color:#5b3cc4;word-break:break-all}
+#anexar{background:none;border:0;font-size:24px;padding:0 8px}
 .caixa button{border:0;background:none;color:#5b3cc4;font-size:16px;padding:8px 12px;font-weight:bold}
 </style>
 </head>
@@ -59,9 +68,18 @@ header button{background:none;border:0;color:#fff;font-size:17px;padding:4px 10p
     <h1 id="titulo"></h1>
     
   </header>
+  <div id="trava" class="oculta">
+    <p id="ttexto"></p>
+    <input id="tsenha" type="password" placeholder="Senha da conversa" autocomplete="off">
+    <input id="tsenha2" type="password" placeholder="Repita a senha" autocomplete="off">
+    <button id="abrir">Abrir conversa</button>
+    <p id="taviso"></p>
+  </div>
   <div id="msgs"></div>
   <div id="emojis"></div>
   <div id="barra">
+    <input id="arquivo" type="file" class="oculta">
+    <button id="anexar" aria-label="Anexar arquivo">📎</button>
     <input id="texto" placeholder="Mensagem" autocomplete="off">
     <button id="enviar" aria-label="Enviar">➤</button>
   </div>
@@ -111,6 +129,62 @@ firebase.initializeApp({
 var auth = firebase.auth(), db = firebase.firestore();
 var eu = null, meuNome = '', conversas = [], atual = null, msgs = [], pararLista = null, pararMsgs = null, aoConfirmar = null;
 
+var LIMITE = 700 * 1024;
+var chave = null, vistos = {}, vez = 0, memoria = {};
+var cod = new TextEncoder(), dec = new TextDecoder();
+
+/* as chaves ficam só neste aparelho (IndexedDB); a senha não é guardada */
+function cofre(modo, acao){
+  return new Promise(function(ok, falha){
+    var p = indexedDB.open('papo-chaves', 1);
+    p.onupgradeneeded = function(){ p.result.createObjectStore('k'); };
+    p.onerror = function(){ falha(p.error); };
+    p.onsuccess = function(){
+      var tr = p.result.transaction('k', modo), r = acao(tr.objectStore('k'));
+      tr.oncomplete = function(){ p.result.close(); ok(r.result); };
+      tr.onerror = function(){ falha(tr.error); };
+    };
+  });
+}
+function lerChave(id){
+  var n = eu.uid + '/' + id;
+  if (memoria[n]) return Promise.resolve(memoria[n]);
+  return cofre('readonly', function(o){ return o.get(n); }).catch(function(){ return null; });
+}
+function guardarChave(id, k){
+  var n = eu.uid + '/' + id; memoria[n] = k;
+  return cofre('readwrite', function(o){ return o.put(k, n); }).catch(function(){});
+}
+function derivar(senha, id){
+  return crypto.subtle.importKey('raw', cod.encode(senha.normalize()), 'PBKDF2', false, ['deriveKey']).then(function(base){
+    return crypto.subtle.deriveKey({name:'PBKDF2', salt:cod.encode('papo:' + id), iterations:600000, hash:'SHA-256'},
+      base, {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
+  });
+}
+function cifrar(k, dados, marca){
+  var iv = crypto.getRandomValues(new Uint8Array(12));
+  return crypto.subtle.encrypt({name:'AES-GCM', iv:iv, additionalData:cod.encode(marca)}, k, dados)
+    .then(function(c){ return { c:firebase.firestore.Blob.fromUint8Array(new Uint8Array(c)), iv:firebase.firestore.Blob.fromUint8Array(iv) }; });
+}
+function decifrar(k, x, marca){
+  return crypto.subtle.decrypt({name:'AES-GCM', iv:x.iv.toUint8Array(), additionalData:cod.encode(marca)}, k, x.c.toUint8Array())
+    .then(function(b){ return new Uint8Array(b); });
+}
+/* pacote: 4 bytes com o tamanho do cabeçalho + cabeçalho + bytes do arquivo */
+function empacotar(cab, corpo){
+  var h = cod.encode(JSON.stringify(cab)), p = new Uint8Array(4 + h.length + (corpo ? corpo.length : 0));
+  new DataView(p.buffer).setUint32(0, h.length); p.set(h, 4); if (corpo) p.set(corpo, 4 + h.length);
+  return p;
+}
+function desempacotar(p){
+  var n = new DataView(p.buffer, p.byteOffset).getUint32(0);
+  return { cab:JSON.parse(dec.decode(p.subarray(4, 4 + n))), corpo:p.subarray(4 + n) };
+}
+function limparVistos(){
+  Object.keys(vistos).forEach(function(k){ if (vistos[k].url) URL.revokeObjectURL(vistos[k].url); });
+  vistos = {};
+}
+
 function el(tag, classe, texto){
   var e = document.createElement(tag);
   if (classe) e.className = classe;
@@ -158,7 +232,7 @@ $('esqueci').onclick = function(){
   auth.sendPasswordResetEmail(c.e).then(function(){ aviso('Enviamos um e-mail para trocar a senha.'); })
     .catch(function(x){ aviso(erro(x)); });
 };
-$('sair').onclick = function(){ if (confirm('Sair da conta?')) auth.signOut(); };
+$('sair').onclick = function(){ if (confirm('Sair da conta? Será preciso digitar de novo as senhas das conversas.')){ memoria = {}; cofre('readwrite', function(o){ return o.clear(); }).catch(function(){}).then(function(){ auth.signOut(); }); } };
 
 function gravarPerfil(nome){
   meuNome = nome;
@@ -185,7 +259,7 @@ auth.onAuthStateChanged(function(u){
     conversas = q.docs.map(function(d){
       var x = d.data({serverTimestamps:'estimate'});
       var outro = x.membros[0] === u.uid ? x.membros[1] : x.membros[0];
-      return { id:d.id, nome:(x.nomes && x.nomes[outro]) || 'Contato', ultima:x.ultima || '', t:x.t || null };
+      return { id:d.id, prova:x.prova || null, piv:x.piv || null, nome:(x.nomes && x.nomes[outro]) || 'Contato', ultima:x.ultima || '', t:x.t || null };
     });
     conversas.sort(function(a,b){ return (b.t ? b.t.toMillis() : 0) - (a.t ? a.t.toMillis() : 0); });
     rota();
@@ -225,43 +299,169 @@ function desenharLista(){
 function desenharMsgs(){
   $('msgs').innerHTML = '';
   msgs.forEach(function(m){
-    var b = el('div', 'balao' + (m.de === eu.uid ? ' eu' : ''), m.texto);
+    var b = el('div', 'balao' + (m.de === eu.uid ? ' eu' : '')), v = m.v;
+    if (v.url){
+      var a = el('a'); a.href = v.url; a.download = v.nome;
+      if (v.foto){ var i = el('img'); i.src = v.url; i.alt = v.nome; i.onload = descer; a.appendChild(i); }
+      else a.textContent = '📄 ' + v.nome;
+      b.appendChild(a);
+    } else b.appendChild(el('div','', v.texto));
     b.appendChild(el('small','', hora(m.t) + (m.pendente ? ' 🕓' : '')));
     $('msgs').appendChild(b);
   });
-  $('msgs').scrollTop = $('msgs').scrollHeight;
+  descer();
+}
+function descer(){ $('msgs').scrollTop = $('msgs').scrollHeight; }
+
+function abrirMsg(id, chat, x){
+  if (vistos[id]) return Promise.resolve(vistos[id]);
+  if (!x.c) return Promise.resolve({texto:x.texto || ''});
+  return decifrar(chave, x, chat + '|' + x.de).then(function(p){
+    var d = desempacotar(p), v;
+    if (d.cab.nome === undefined) v = {texto:d.cab.texto};
+    else {
+      /* só imagens são exibidas; o resto é baixado como arquivo comum, sem rodar no site */
+      var foto = /^image\/(jpeg|png|gif|webp)$/.test(d.cab.tipo);
+      v = { nome:String(d.cab.nome), foto:foto, url:URL.createObjectURL(new Blob([d.corpo], {type:foto ? d.cab.tipo : 'application/octet-stream'})) };
+    }
+    return (vistos[id] = v);
+  }).catch(function(){ return {texto:'🔒 Não foi possível abrir esta mensagem.'}; });
+}
+
+function travar(sim){
+  $('trava').classList.toggle('oculta', !sim);
+  ['msgs','emojis','barra'].forEach(function(i){ $(i).classList.toggle('oculta', sim); });
+}
+
+function ouvir(c){
+  var minha = vez, ordem = 0;
+  pararMsgs = db.collection('chats').doc(c.id).collection('msgs').orderBy('t').limitToLast(50)
+    .onSnapshot({includeMetadataChanges:true}, function(q){
+      var n = ++ordem;
+      Promise.all(q.docs.map(function(d){
+        var x = d.data({serverTimestamps:'estimate'});
+        return abrirMsg(d.id, c.id, x).then(function(v){
+          return {de:x.de, t:x.t, v:v, pendente:d.metadata.hasPendingWrites};
+        });
+      })).then(function(l){ if (minha === vez && n === ordem){ msgs = l; desenharMsgs(); } });
+    }, falhou);
+}
+
+function prepararTrava(){
+  var nova = !atual.prova;
+  $('ttexto').textContent = nova
+    ? 'Crie a senha desta conversa (12 ou mais caracteres). Passe-a para ' + atual.nome + ' fora do app. Ela não pode ser recuperada.'
+    : 'Digite a senha desta conversa, combinada com ' + atual.nome + '.';
+  $('tsenha2').classList.toggle('oculta', !nova);
 }
 
 function rota(){
   var id = location.hash.indexOf('#chat-') === 0 ? location.hash.slice(6) : '';
   var c = conversas.filter(function(x){ return x.id === id; })[0] || null;
-  if (!c || !atual || c.id !== atual.id){
-    if (pararMsgs){ pararMsgs(); pararMsgs = null; }
-    msgs = []; $('msgs').innerHTML = '';
-    if (c) pararMsgs = db.collection('chats').doc(c.id).collection('msgs').orderBy('t').limitToLast(200)
-      .onSnapshot({includeMetadataChanges:true}, function(q){
-        msgs = q.docs.map(function(d){
-          var x = d.data({serverTimestamps:'estimate'}); x.pendente = d.metadata.hasPendingWrites; return x;
-        });
-        desenharMsgs();
-      }, falhou);
-  }
+  var mudou = !c || !atual || c.id !== atual.id;
   atual = c;
   $('chat').classList.toggle('oculta', !c);
   $('inicio').classList.toggle('oculta', !!c);
-  if (c) $('titulo').textContent = c.nome; else desenharLista();
+  if (mudou){
+    vez++;
+    if (pararMsgs){ pararMsgs(); pararMsgs = null; }
+    msgs = []; chave = null; limparVistos(); $('msgs').innerHTML = '';
+    $('tsenha').value = $('tsenha2').value = $('taviso').textContent = $('texto').value = '';
+    if (c){
+      var minha = vez; travar(true);
+      lerChave(c.id).then(function(k){
+        if (minha !== vez || !k || chave) return;
+        chave = k; travar(false); ouvir(atual);
+      });
+    }
+  }
+  if (c){ $('titulo').textContent = c.nome; if (!chave) prepararTrava(); }
+  else desenharLista();
 }
 
+$('abrir').onclick = function(){
+  var c = atual, senha = $('tsenha').value, minha = vez;
+  if (!c || chave) return;
+  if (senha.length < 12) return ($('taviso').textContent = 'Use 12 ou mais caracteres.');
+  if (!c.prova && senha !== $('tsenha2').value) return ($('taviso').textContent = 'As duas senhas estão diferentes.');
+  $('taviso').textContent = 'Abrindo...';
+  var ref = db.collection('chats').doc(c.id);
+  derivar(senha, c.id).then(function(k){
+    return cifrar(k, cod.encode('ok'), c.id).then(function(p){
+      /* o primeiro grava a prova; o outro só confere se a senha é a mesma */
+      return db.runTransaction(function(tr){
+        return tr.get(ref).then(function(d){
+          var x = d.data();
+          if (x.prova) return {c:x.prova, iv:x.piv};
+          tr.update(ref, {prova:p.c, piv:p.iv});
+          return p;
+        });
+      });
+    }).then(function(p){
+      return decifrar(k, p, c.id).catch(function(){ throw {code:'senha'}; });
+    }).then(function(){
+      return guardarChave(c.id, k);
+    }).then(function(){
+      if (minha !== vez) return;
+      chave = k; $('tsenha').value = $('tsenha2').value = $('taviso').textContent = '';
+      travar(false); ouvir(atual);
+    });
+  }).catch(function(e){ $('taviso').textContent = e.code === 'senha' ? 'Senha diferente da usada nesta conversa.' : erro(e); });
+};
+
+function mandar(cab, corpo){
+  if (!atual || !chave) return Promise.resolve();
+  var chat = db.collection('chats').doc(atual.id), id = atual.id, de = eu.uid;
+  return cifrar(chave, empacotar(cab, corpo), id + '|' + de).then(function(p){
+    var agora = firebase.firestore.FieldValue.serverTimestamp(), lote = db.batch();
+    lote.set(chat.collection('msgs').doc(), {de:de, c:p.c, iv:p.iv, t:agora});
+    lote.update(chat, {ultima:'🔒 Mensagem', t:agora});
+    return lote.commit();
+  }).catch(falhou);
+}
 function enviar(){
   var t = $('texto').value.trim();
-  if (!t || !atual) return;
-  var chat = db.collection('chats').doc(atual.id), agora = firebase.firestore.FieldValue.serverTimestamp();
-  var lote = db.batch();
-  lote.set(chat.collection('msgs').doc(), {de:eu.uid, texto:t.slice(0,2000), t:agora});
-  lote.update(chat, {ultima:t.slice(0,100), t:agora});
+  if (!t || !atual || !chave) return;
   $('texto').value = '';
-  lote.commit().catch(falhou);
+  mandar({texto:t.slice(0,2000)});
 }
+
+/* fotos são reduzidas antes do envio (isso também remove a localização gravada nelas) */
+function reduzir(arq){
+  return new Promise(function(ok, falha){
+    var url = URL.createObjectURL(arq), img = new Image();
+    img.onerror = function(){ URL.revokeObjectURL(url); falha(); };
+    img.onload = function(){
+      URL.revokeObjectURL(url);
+      var lado = 1600, q = 0.85;
+      (function tentar(){
+        var f = Math.min(1, lado / Math.max(img.width, img.height)), t = document.createElement('canvas');
+        t.width = Math.max(1, Math.round(img.width * f)); t.height = Math.max(1, Math.round(img.height * f));
+        var g = t.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, t.width, t.height); g.drawImage(img, 0, 0, t.width, t.height);
+        t.toBlob(function(b){
+          if (!b) return falha();
+          if (b.size > LIMITE && lado > 300){ lado = Math.round(lado * 0.8); q = 0.75; return tentar(); }
+          ok(b);
+        }, 'image/jpeg', q);
+      })();
+    };
+    img.src = url;
+  });
+}
+$('anexar').onclick = function(){ $('arquivo').click(); };
+$('arquivo').onchange = function(){
+  var arq = this.files[0]; this.value = '';
+  if (!arq || !atual || !chave) return;
+  var minha = vez, foto = /^image\/(jpeg|png|webp|heic|heif)$/.test(arq.type);
+  (foto ? reduzir(arq).catch(function(){ return arq; }) : Promise.resolve(arq)).then(function(b){
+    if (b.size > LIMITE) return alert('Arquivo grande demais. O limite é de 700 KB.');
+    var nome = arq.name, tipo = b.type || arq.type;
+    if (b !== arq) nome = nome.replace(/\.[^.]*$/, '') + '.jpg';
+    return b.arrayBuffer().then(function(a){
+      if (minha === vez) return mandar({nome:nome.slice(0,120), tipo:tipo}, new Uint8Array(a));
+    });
+  }).catch(function(){ alert('Não foi possível ler o arquivo.'); });
+};
 
 /* ---------- janela ---------- */
 function perguntar(texto, valor, acao){
