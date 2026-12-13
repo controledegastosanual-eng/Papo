@@ -304,6 +304,15 @@ function desenharMsgs(){
       var a = el('a'); a.href = v.url; a.download = v.nome;
       if (v.foto){ var i = el('img'); i.src = v.url; i.alt = v.nome; i.onload = descer; a.appendChild(i); }
       else a.textContent = '📄 ' + v.nome;
+      /* no app Android o arquivo é salvo pela ponte nativa */
+      if (window.PapoAndroid) a.onclick = function(ev){
+        ev.preventDefault();
+        fetch(v.url).then(function(r){ return r.blob(); }).then(function(bl){
+          var l = new FileReader();
+          l.onload = function(){ PapoAndroid.salvar(v.nome, String(l.result).split(',')[1] || ''); };
+          l.readAsDataURL(bl);
+        });
+      };
       b.appendChild(a);
     } else b.appendChild(el('div','', v.texto));
     b.appendChild(el('small','', hora(m.t) + (m.pendente ? ' 🕓' : '')));
