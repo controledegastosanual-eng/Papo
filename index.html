@@ -11,7 +11,7 @@ html,body{height:100%;overflow:hidden;background:#fff;color:#222}
 .oculta{display:none}
 header{display:flex;align-items:center;background:#5b3cc4;color:#fff;padding:12px;min-height:58px}
 header h1{font-size:20px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-header button{background:none;border:0;color:#fff;font-size:22px;padding:4px 10px}
+header button{background:none;border:0;color:#fff;font-size:17px;padding:4px 10px}
 #busca{margin:8px;padding:10px 14px;border:0;border-radius:20px;background:#f0eef7;font-size:15px}
 #lista{flex:1;overflow-y:auto}
 .item{display:flex;align-items:center;padding:12px;border-bottom:1px solid #eee}
@@ -35,23 +35,29 @@ header button{background:none;border:0;color:#fff;font-size:22px;padding:4px 10p
 .caixa{background:#fff;border-radius:12px;padding:18px;width:85%}
 .caixa input{width:100%;padding:10px;margin:12px 0;font-size:16px;border:1px solid #ccc;border-radius:8px}
 .caixa div{text-align:right}
+#login{position:fixed;top:0;left:0;right:0;bottom:0;background:#5b3cc4;display:flex;align-items:center;justify-content:center;z-index:4}
+#login.oculta{display:none}
+#login input{width:100%;padding:12px;margin-top:10px;font-size:16px;border:1px solid #ccc;border-radius:8px}
+#login button{width:100%;padding:12px;margin-top:10px;font-size:16px;border-radius:8px;border:0;background:none;color:#5b3cc4;font-weight:bold}
+#login #entrar{background:#5b3cc4;color:#fff}
+#aviso{color:#b00020;font-size:14px;margin-top:8px;min-height:18px}
 .caixa button{border:0;background:none;color:#5b3cc4;font-size:16px;padding:8px 12px;font-weight:bold}
 </style>
 </head>
 <body>
 
 <div class="tela" id="inicio">
-  <header><h1>Papo</h1><button id="perfil" aria-label="Meu nome">⚙</button></header>
+  <header><h1>Papo</h1><button id="convidar">Convidar</button><button id="sair">Sair</button></header>
   <input id="busca" placeholder="Pesquisar conversa">
   <div id="lista"></div>
-  <button id="novo" aria-label="Novo contato">+</button>
+  <button id="novo" aria-label="Adicionar contato">+</button>
 </div>
 
 <div class="tela oculta" id="chat">
   <header>
     <button id="voltar" aria-label="Voltar">←</button>
     <h1 id="titulo"></h1>
-    <button id="apagar" aria-label="Apagar conversa">🗑</button>
+    
   </header>
   <div id="msgs"></div>
   <div id="emojis"></div>
@@ -61,108 +67,233 @@ header button{background:none;border:0;color:#fff;font-size:22px;padding:4px 10p
   </div>
 </div>
 
+<div id="login">
+  <div class="caixa">
+    <h2>Papo</h2>
+    <input id="lnome" maxlength="30" placeholder="Seu nome (só para criar conta)">
+    <input id="lemail" type="email" placeholder="E-mail">
+    <input id="lsenha" type="password" placeholder="Senha (6 ou mais caracteres)">
+    <p id="aviso"></p>
+    <button id="entrar">Entrar</button>
+    <button id="criar">Criar conta</button>
+    <button id="esqueci">Esqueci a senha</button>
+  </div>
+</div>
+
 <div id="modal" class="oculta">
   <div class="caixa">
     <p id="pergunta"></p>
-    <input id="resposta" maxlength="30">
+    <input id="resposta" >
     <div><button id="cancelar">Cancelar</button><button id="ok">OK</button></div>
   </div>
 </div>
 
+<script src="https://www.gstatic.com/firebasejs/13.5.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.5.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore-compat.js"></script>
 <script>
 var $ = function(id){ return document.getElementById(id); };
-var dados = { nome:'', contatos:[ {id:1, nome:'Eco (teste)', msgs:[]} ] };
-try { var salvo = localStorage.getItem('papo'); if (salvo) dados = JSON.parse(salvo); } catch(e){}
-var atual = null, aoConfirmar = null;
+var SITE = 'https://controledegastosanual-eng.github.io/Papo/';
+function aviso(t){ $('aviso').textContent = t; }
 
-function salvar(){ try { localStorage.setItem('papo', JSON.stringify(dados)); } catch(e){} }
-function hora(t){ var d = new Date(t); return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2); }
+var convite = new URLSearchParams(location.search).get('c');
+try { if (convite) localStorage.setItem('papo-convite', convite); else convite = localStorage.getItem('papo-convite'); } catch(e){}
+
+if (!window.firebase) aviso('Sem internet. Feche e abra o app de novo.');
+firebase.initializeApp({
+  apiKey: "AIzaSyCrEzSiOYzsn5w_O7kxexSUQlB9DERklmo",
+  authDomain: "papo-3b9da.firebaseapp.com",
+  projectId: "papo-3b9da",
+  storageBucket: "papo-3b9da.firebasestorage.app",
+  messagingSenderId: "1094340663921",
+  appId: "1:1094340663921:web:b9d304169c49980afb99d0"
+});
+var auth = firebase.auth(), db = firebase.firestore();
+var eu = null, meuNome = '', conversas = [], atual = null, msgs = [], pararLista = null, pararMsgs = null, aoConfirmar = null;
+
 function el(tag, classe, texto){
   var e = document.createElement(tag);
   if (classe) e.className = classe;
   if (texto !== undefined) e.textContent = texto;
   return e;
 }
+function hora(t){
+  if (!t) return '';
+  var d = t.toDate(); return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2);
+}
+function erro(e){
+  var m = {
+    'auth/invalid-email':'E-mail inválido.',
+    'auth/email-already-in-use':'Este e-mail já tem conta. Toque em Entrar.',
+    'auth/weak-password':'A senha precisa de 6 ou mais caracteres.',
+    'auth/invalid-credential':'E-mail ou senha errados.',
+    'auth/missing-password':'Digite a senha.',
+    'auth/operation-not-allowed':'Ative o login por e-mail e senha no Firebase.',
+    'auth/configuration-not-found':'Ative o Authentication no Firebase.',
+    'auth/network-request-failed':'Sem internet.',
+    'permission-denied':'Sem permissão. Publique as regras no Firebase.'
+  };
+  return m[e.code] || ('Erro: ' + (e.code || e.message));
+}
+function falhou(e){ alert(erro(e)); }
 
+/* ---------- conta ---------- */
+function campos(){ return { n:$('lnome').value.trim(), e:$('lemail').value.trim(), s:$('lsenha').value }; }
+var nomeNovo = '';
+$('entrar').onclick = function(){
+  var c = campos(); aviso('Entrando...');
+  auth.signInWithEmailAndPassword(c.e, c.s).catch(function(x){ aviso(erro(x)); });
+};
+$('criar').onclick = function(){
+  var c = campos();
+  if (!c.n) return aviso('Digite seu nome.');
+  nomeNovo = c.n; aviso('Criando conta...');
+  auth.createUserWithEmailAndPassword(c.e, c.s).then(function(r){
+    return r.user.updateProfile({displayName:c.n}).then(function(){ gravarPerfil(c.n); });
+  }).catch(function(x){ aviso(erro(x)); });
+};
+$('esqueci').onclick = function(){
+  var c = campos();
+  if (!c.e) return aviso('Digite seu e-mail.');
+  auth.sendPasswordResetEmail(c.e).then(function(){ aviso('Enviamos um e-mail para trocar a senha.'); })
+    .catch(function(x){ aviso(erro(x)); });
+};
+$('sair').onclick = function(){ if (confirm('Sair da conta?')) auth.signOut(); };
+
+function gravarPerfil(nome){
+  meuNome = nome;
+  return db.collection('users').doc(eu.uid).set({nome:nome}).catch(falhou);
+}
+
+auth.onAuthStateChanged(function(u){
+  if (pararLista) pararLista();
+  if (pararMsgs) pararMsgs();
+  pararLista = pararMsgs = null;
+  eu = u; conversas = []; atual = null; msgs = [];
+  $('login').classList.toggle('oculta', !!u);
+  if (!u){ aviso(convite ? 'Você foi convidado! Entre ou crie sua conta.' : ''); location.hash = ''; desenharLista(); return; }
+  $('lsenha').value = ''; aviso('');
+  meuNome = u.displayName || nomeNovo || u.email.split('@')[0];
+  gravarPerfil(meuNome).then(function(){
+    if (convite){
+      var c = convite; convite = null;
+      try { localStorage.removeItem('papo-convite'); } catch(e){}
+      adicionar(c);
+    }
+  });
+  pararLista = db.collection('chats').where('membros','array-contains',u.uid).onSnapshot(function(q){
+    conversas = q.docs.map(function(d){
+      var x = d.data({serverTimestamps:'estimate'});
+      var outro = x.membros[0] === u.uid ? x.membros[1] : x.membros[0];
+      return { id:d.id, nome:(x.nomes && x.nomes[outro]) || 'Contato', ultima:x.ultima || '', t:x.t || null };
+    });
+    conversas.sort(function(a,b){ return (b.t ? b.t.toMillis() : 0) - (a.t ? a.t.toMillis() : 0); });
+    rota();
+  }, falhou);
+});
+
+/* ---------- contatos ---------- */
+function adicionar(uid){
+  if (uid === eu.uid) return alert('Este é o seu próprio convite. Envie-o para outra pessoa.');
+  db.collection('users').doc(uid).get().then(function(d){
+    if (!d.exists) return alert('Convite não encontrado.');
+    var membros = [eu.uid, uid].sort(), id = membros.join('_'), nomes = {};
+    nomes[eu.uid] = meuNome; nomes[uid] = d.data().nome;
+    return db.collection('chats').doc(id).set({membros:membros, nomes:nomes}, {merge:true})
+      .then(function(){ location.hash = 'chat-' + id; });
+  }).catch(falhou);
+}
+
+/* ---------- telas ---------- */
 function desenharLista(){
   var filtro = $('busca').value.toLowerCase();
   $('lista').innerHTML = '';
-  dados.contatos.slice().sort(function(a,b){ return ultima(b) - ultima(a); }).forEach(function(c){
+  conversas.forEach(function(c){
     if (c.nome.toLowerCase().indexOf(filtro) < 0) return;
-    var u = c.msgs[c.msgs.length-1];
     var item = el('div','item'), info = el('div','info');
     item.appendChild(el('div','avatar', Array.from(c.nome)[0].toUpperCase()));
     info.appendChild(el('b','',c.nome));
-    info.appendChild(el('span','', u ? u.texto : 'Toque para conversar'));
+    info.appendChild(el('span','', c.ultima || 'Toque para conversar'));
     item.appendChild(info);
-    if (u) item.appendChild(el('div','hora', hora(u.t)));
+    item.appendChild(el('div','hora', hora(c.t)));
     item.onclick = function(){ location.hash = 'chat-' + c.id; };
     $('lista').appendChild(item);
   });
+  if (!conversas.length) $('lista').appendChild(el('div','item','Nenhuma conversa. Toque em Convidar.'));
 }
-function ultima(c){ return c.msgs.length ? c.msgs[c.msgs.length-1].t : 0; }
 
 function desenharMsgs(){
   $('msgs').innerHTML = '';
-  atual.msgs.forEach(function(m){
-    var b = el('div', 'balao' + (m.eu ? ' eu' : ''), m.texto);
-    b.appendChild(el('small','',hora(m.t)));
+  msgs.forEach(function(m){
+    var b = el('div', 'balao' + (m.de === eu.uid ? ' eu' : ''), m.texto);
+    b.appendChild(el('small','', hora(m.t) + (m.pendente ? ' 🕓' : '')));
     $('msgs').appendChild(b);
   });
   $('msgs').scrollTop = $('msgs').scrollHeight;
 }
 
 function rota(){
-  var id = Number(location.hash.replace('#chat-',''));
-  atual = dados.contatos.filter(function(c){ return c.id === id; })[0] || null;
-  $('chat').classList.toggle('oculta', !atual);
-  $('inicio').classList.toggle('oculta', !!atual);
-  if (atual){ $('titulo').textContent = atual.nome; desenharMsgs(); }
-  else desenharLista();
+  var id = location.hash.indexOf('#chat-') === 0 ? location.hash.slice(6) : '';
+  var c = conversas.filter(function(x){ return x.id === id; })[0] || null;
+  if (!c || !atual || c.id !== atual.id){
+    if (pararMsgs){ pararMsgs(); pararMsgs = null; }
+    msgs = []; $('msgs').innerHTML = '';
+    if (c) pararMsgs = db.collection('chats').doc(c.id).collection('msgs').orderBy('t').limitToLast(200)
+      .onSnapshot({includeMetadataChanges:true}, function(q){
+        msgs = q.docs.map(function(d){
+          var x = d.data({serverTimestamps:'estimate'}); x.pendente = d.metadata.hasPendingWrites; return x;
+        });
+        desenharMsgs();
+      }, falhou);
+  }
+  atual = c;
+  $('chat').classList.toggle('oculta', !c);
+  $('inicio').classList.toggle('oculta', !!c);
+  if (c) $('titulo').textContent = c.nome; else desenharLista();
 }
 
 function enviar(){
   var t = $('texto').value.trim();
   if (!t || !atual) return;
-  var conversa = atual;
-  conversa.msgs.push({texto:t, eu:true, t:Date.now()});
+  var chat = db.collection('chats').doc(atual.id), agora = firebase.firestore.FieldValue.serverTimestamp();
+  var lote = db.batch();
+  lote.set(chat.collection('msgs').doc(), {de:eu.uid, texto:t.slice(0,2000), t:agora});
+  lote.update(chat, {ultima:t.slice(0,100), t:agora});
   $('texto').value = '';
-  salvar(); desenharMsgs();
-  if (conversa.id === 1) setTimeout(function(){
-    if (dados.contatos.indexOf(conversa) < 0) return;
-    conversa.msgs.push({texto:'Eco: ' + t, eu:false, t:Date.now()});
-    salvar();
-    if (atual === conversa) desenharMsgs(); else if (!atual) desenharLista();
-  }, 700);
+  lote.commit().catch(falhou);
 }
 
+/* ---------- janela ---------- */
 function perguntar(texto, valor, acao){
   $('pergunta').textContent = texto;
   $('resposta').value = valor;
   aoConfirmar = acao;
   $('modal').classList.remove('oculta');
   $('resposta').focus();
+  $('resposta').select();
 }
 function fechar(){ $('modal').classList.add('oculta'); }
-
 $('cancelar').onclick = fechar;
 $('ok').onclick = function(){
   var v = $('resposta').value.trim();
-  if (v) aoConfirmar(v);
   fechar();
+  if (v) aoConfirmar(v);
 };
-$('novo').onclick = function(){
-  perguntar('Nome do novo contato', '', function(v){
-    dados.contatos.push({id:Date.now(), nome:v, msgs:[]});
-    salvar(); desenharLista();
+$('convidar').onclick = function(){
+  var link = SITE + '?c=' + eu.uid;
+  perguntar('Seu link de convite. Toque em OK para copiar e envie a quem quiser.', link, function(){
+    var campo = $('resposta');
+    $('modal').classList.remove('oculta'); campo.value = link; campo.select();
+    var copiou = false; try { copiou = document.execCommand('copy'); } catch(e){}
+    fechar();
+    alert(copiou ? 'Link copiado!' : 'Não foi possível copiar. Toque em Convidar e segure o link.');
   });
 };
-$('perfil').onclick = function(){
-  perguntar('Seu nome', dados.nome, function(v){ dados.nome = v; salvar(); });
-};
-$('apagar').onclick = function(){
-  if (!atual) return;
-  atual.msgs = []; salvar(); desenharMsgs();
+$('novo').onclick = function(){
+  perguntar('Cole o link de convite que você recebeu', '', function(v){
+    var m = v.match(/[?&]c=([A-Za-z0-9]+)/);
+    adicionar(m ? m[1] : v.replace(/[^A-Za-z0-9]/g,''));
+  });
 };
 $('voltar').onclick = function(){ history.back(); };
 $('enviar').onclick = enviar;
@@ -174,7 +305,6 @@ $('busca').oninput = desenharLista;
   $('emojis').appendChild(b);
 });
 window.onhashchange = rota;
-rota();
 </script>
 </body>
 </html>
