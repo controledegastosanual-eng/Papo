@@ -293,6 +293,12 @@ function igual(a, b){ return a.length === b.length && a.every(function(v, i){ re
 /* formato: 1 byte de versão + chave pública de quem envia (65) + de quem recebe (65) + texto cifrado */
 function automatica(c){ return c.length > 131 && c[0] === 1 && c[1] === 4 && c[66] === 4; }
 
+/* abre mensagens enviadas quando a conversa tinha senha */
+function decifrar(k, x, marca){
+  return crypto.subtle.decrypt({name:'AES-GCM', iv:x.iv.toUint8Array(), additionalData:cod.encode(marca)}, k, x.c.toUint8Array())
+    .then(function(b){ return new Uint8Array(b); });
+}
+
 function el(tag, classe, texto){
   var e = document.createElement(tag);
   if (classe) e.className = classe;
@@ -502,7 +508,8 @@ function ouvir(id){
         var n = ++ordem;
         Promise.all(q.docs.map(function(d){
           var x = d.data({serverTimestamps:'estimate'});
-          return abrirMsg(d.id, id, x, chave).then(function(v){
+          return new Promise(function(ok){ ok(abrirMsg(d.id, id, x, chave)); })
+            .catch(function(){ return {texto:'⚠️ Não foi possível abrir esta mensagem.'}; }).then(function(v){
             return {de:x.de, t:x.t, v:v, pendente:d.metadata.hasPendingWrites};
           });
         })).then(function(l){ if (minha === vez && n === ordem){ msgs = l; desenharMsgs(); } });
