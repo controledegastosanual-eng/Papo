@@ -483,7 +483,9 @@ function completa(pc){
 }
 function semCamera(e){
   if (e && e.code === 'cancelada') return;
-  encerrar(true); alert('Não foi possível iniciar o vídeo. Permita o uso da câmera e do microfone.');
+  encerrar(true);
+  var detalhe = (e && (typeof e.code === 'string' ? e.code : e.name)) || 'desconhecido';
+  alert('A chamada falhou. ' + (detalhe === 'permission-denied' ? 'Sem permissão no banco de dados: publique as regras no Firebase.' : 'Código: ' + detalhe + (e && e.message ? '\n' + String(e.message).slice(0,150) : '')));
 }
 function chamar(){
   if (liga || !atual) return;
