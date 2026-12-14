@@ -129,6 +129,7 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
     <button class="largo" id="tavisar">Testar aviso (desligue a tela)</button>
     <button class="largo" id="tcamera">Testar câmera e microfone</button>
     <h2>Conta</h2>
+    <button class="largo" id="mudarnome">✏️ Mudar meu nome</button>
     <button class="largo" id="sair">Sair da conta</button>
   </div>
 </div>
@@ -576,6 +577,24 @@ $('tcamera').onclick = function(){
   }).catch(function(e){ diagnosticar('Câmera ou microfone: falhou (' + e.name + ')'); });
 };
 $('ajustes').addEventListener('click', function(){ diagnosticar(); });
+
+/* ---------- mudar o nome: atualiza a conta, o perfil e todas as conversas ---------- */
+$('mudarnome').onclick = function(){
+  perguntar('Seu novo nome (até 30 letras)', meuNome, function(v){
+    var nome = v.slice(0,30), uid = eu.uid;
+    if (nome === meuNome) return;
+    var lote = db.batch();
+    lote.update(db.collection('users').doc(uid), {nome:nome});
+    conversas.forEach(function(c){
+      var o = {}; o['nomes.' + uid] = nome;
+      lote.update(db.collection('chats').doc(c.id), o);
+    });
+    eu.updateProfile({displayName:nome})
+      .then(function(){ meuNome = nome; return lote.commit(); })
+      .then(function(){ alert('Nome alterado para ' + nome + '.'); })
+      .catch(falhou);
+  });
+};
 
 $('ligar').onclick = chamar;
 $('atender').onclick = atender;
