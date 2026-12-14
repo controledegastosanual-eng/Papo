@@ -1,10 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="br.com.papo.app" android:versionCode="1" android:versionName="1.0">
-  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
+    package="br.com.papo.app" android:versionCode="2" android:versionName="2.0">
+  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="33"/>
   <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.CAMERA"/>
+  <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+  <uses-permission android:name="android.permission.VIBRATE"/>
+  <uses-feature android:name="android.hardware.camera" android:required="false"/>
   <application android:label="Papo" android:icon="@drawable/icone" android:theme="@style/Tema" android:allowBackup="false">
-    <activity android:name=".Principal" android:exported="true"
+    <activity android:name=".Principal" android:exported="true" android:launchMode="singleTask"
         android:windowSoftInputMode="adjustResize"
         android:configChanges="orientation|screenSize|keyboardHidden">
       <intent-filter>
@@ -12,5 +19,6 @@
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
     </activity>
+    <service android:name=".Servico" android:exported="false"/>
   </application>
 </manifest>

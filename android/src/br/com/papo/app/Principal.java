@@ -1,8 +1,12 @@
 package br.com.papo.app;
 
-import android.app.Activity;
+import android.app.*;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.media.RingtoneManager;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.Base64;
 import android.webkit.*;
@@ -15,6 +19,7 @@ public class Principal extends Activity {
     private WebView tela;
     private ValueCallback<Uri[]> retorno;
     private byte[] pendente;
+    private volatile boolean naTela;
 
     @Override
     protected void onCreate(Bundle estado) {
@@ -26,6 +31,8 @@ public class Principal extends Activity {
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setAllowFileAccess(false);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        pedirPermissoes();
         tela.addJavascriptInterface(new Ponte(), "PapoAndroid");
         tela.setWebViewClient(new WebViewClient() {
             @Override
@@ -43,6 +50,11 @@ public class Principal extends Activity {
             }
         });
         tela.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest p) {
+                if (String.valueOf(p.getOrigin()).startsWith("https://controledegastosanual-eng.github.io")) p.grant(p.getResources());
+                else p.deny();
+            }
             @Override
             public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams p) {
                 if (retorno != null) retorno.onReceiveValue(null);
@@ -62,7 +74,48 @@ public class Principal extends Activity {
         tela.loadUrl(SITE);
     }
 
+    private void pedirPermissoes() {
+        if (Build.VERSION.SDK_INT < 23) return;
+        java.util.ArrayList<String> faltam = new java.util.ArrayList<String>();
+        for (String p : new String[] {"android.permission.CAMERA", "android.permission.RECORD_AUDIO", "android.permission.POST_NOTIFICATIONS"}) {
+            if (p.endsWith("POST_NOTIFICATIONS") && Build.VERSION.SDK_INT < 33) continue;
+            if (checkSelfPermission(p) != PackageManager.PERMISSION_GRANTED) faltam.add(p);
+        }
+        if (!faltam.isEmpty()) requestPermissions(faltam.toArray(new String[0]), 9);
+    }
+
+    private NotificationManager avisos() {
+        return (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+    }
+
     private class Ponte {
+        @JavascriptInterface
+        public void ativo(final boolean sim) {
+            Intent i = new Intent(Principal.this, Servico.class);
+            try {
+                if (!sim) stopService(i);
+                else if (Build.VERSION.SDK_INT >= 26) Context.class.getMethod("startForegroundService", Intent.class).invoke(Principal.this, i);
+                else startService(i);
+            } catch (Exception e) { }
+        }
+        @JavascriptInterface
+        public void notificar(String nome, String texto) {
+            if (naTela) return;
+            avisos().notify(nome.hashCode() | 16, Avisos.criar(Principal.this, "mensagens", "Mensagens", 4, null)
+                .setContentTitle(nome).setContentText(texto).setAutoCancel(true).build());
+        }
+        @JavascriptInterface
+        public void chamada(String nome) {
+            if (naTela) return;
+            Notification n = Avisos.criar(Principal.this, "chamadas", "Chamadas", 4, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
+                .setContentTitle(nome).setContentText("Chamada de vídeo. Toque para atender.").setAutoCancel(true).build();
+            n.flags |= Notification.FLAG_INSISTENT;
+            avisos().notify(Avisos.CHAMADA, n);
+        }
+        @JavascriptInterface
+        public void pararChamada() {
+            avisos().cancel(Avisos.CHAMADA);
+        }
         @JavascriptInterface
         public void salvar(final String nome, String base64) {
             final byte[] dados = Base64.decode(base64, Base64.DEFAULT);
@@ -107,6 +160,31 @@ public class Principal extends Activity {
     @Override
     public void onBackPressed() {
         if (tela.canGoBack()) tela.goBack();
-        else super.onBackPressed();
+        else moveTaskToBack(true); /* continua ligado para receber avisos */
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        naTela = true;
+        NotificationManager m = avisos();
+        if (Build.VERSION.SDK_INT >= 23) {
+            for (android.service.notification.StatusBarNotification n : m.getActiveNotifications())
+                if (n.getId() != Avisos.ATIVO) m.cancel(n.getId());
+        }
+    }
+
+    @Override
+    protected void onPause() {
+        naTela = false;
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopService(new Intent(this, Servico.class));
+        avisos().cancel(Avisos.CHAMADA);
+        tela.destroy();
+        super.onDestroy();
     }
 }

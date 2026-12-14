@@ -44,6 +44,13 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
 #menu div{width:100%;background:#fff;border-radius:16px 16px 0 0;padding:8px}
 #menu button{display:block;width:100%;padding:16px;border:0;background:none;font-size:16px;text-align:left}
 #menu .perigo{color:#c62828}
+#ligacao{position:fixed;top:0;left:0;right:0;bottom:0;background:#111;color:#fff;z-index:7}
+#remoto{width:100%;height:100%;object-fit:cover}
+#local{position:absolute;right:12px;top:70px;width:28%;max-height:32%;object-fit:cover;border-radius:10px;border:2px solid #fff;background:#222;transform:scaleX(-1)}
+#quem{position:absolute;top:14px;left:0;right:0;text-align:center;font-size:18px;text-shadow:0 1px 3px #000;line-height:1.4}
+#botoes{position:absolute;left:0;right:0;bottom:26px;display:flex;justify-content:center}
+#botoes button{width:60px;height:60px;border-radius:50%;border:0;margin:0 8px;font-size:24px;background:rgba(255,255,255,.25);color:#fff}
+#botoes .verde{background:#2e7d32}#botoes .vermelho{background:#c62828}
 #emojis{display:flex;flex-wrap:wrap;background:#fff;max-height:150px;overflow-y:auto}
 #emojis button{background:none;border:0;font-size:26px;width:14.28%;padding:6px 0}
 #barra{display:flex;align-items:center;padding:6px;background:var(--fundo)}
@@ -88,6 +95,7 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
     <button id="voltar" aria-label="Voltar">←</button>
     <div class="avatar" id="foto"></div>
     <h1 id="titulo"></h1>
+    <button id="ligar" aria-label="Chamada de vídeo">📹</button>
   </header>
   <div id="msgs"></div>
   <div id="emojis" class="oculta"></div>
@@ -131,6 +139,19 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
     <button id="entrar">Entrar</button>
     <button id="criar">Criar conta</button>
     <button id="esqueci">Esqueci a senha</button>
+  </div>
+</div>
+
+<div id="ligacao" class="oculta">
+  <video id="remoto" autoplay playsinline></video>
+  <video id="local" autoplay playsinline muted></video>
+  <div id="quem"></div>
+  <div id="botoes">
+    <button id="atender" class="verde" aria-label="Atender">📞</button>
+    <button id="mudo" aria-label="Microfone">🎤</button>
+    <button id="semvideo" aria-label="Câmera">📷</button>
+    <button id="virar" aria-label="Virar câmera">🔄</button>
+    <button id="desligar" class="vermelho" aria-label="Desligar">✖</button>
   </div>
 </div>
 
@@ -380,6 +401,8 @@ auth.onAuthStateChanged(function(u){
   if (pararLista) pararLista();
   if (pararMsgs) pararMsgs();
   pararLista = pararMsgs = null;
+  if (liga) encerrar(false);
+  if (window.PapoAndroid && PapoAndroid.ativo) PapoAndroid.ativo(!!u);
   eu = u; par = null; conversas = []; atual = null; msgs = []; ultimos = null; vez++; limparVistos();
   $('login').classList.toggle('oculta', !!u);
   if (!u){ aviso(convite ? 'Você foi convidado! Entre ou crie sua conta.' : ''); location.hash = ''; rota(); return; }
@@ -399,17 +422,153 @@ auth.onAuthStateChanged(function(u){
       var outro = x.membros[0] === u.uid ? x.membros[1] : x.membros[0];
       var lido = x.lido || {};
       var c = { id:d.id, outro:outro, nome:(x.nomes && x.nomes[outro]) || 'Contato', ultima:x.ultima || '', t:x.t || null, de:x.de || '',
-                apagadas:x.apagadas || {}, ocultas:(x.ocultas || {})[u.uid] || {}, euLi:milis(lido[u.uid]), eleLeu:milis(lido[outro]) };
+                chamada:x.chamada || null, apagadas:x.apagadas || {}, ocultas:(x.ocultas || {})[u.uid] || {}, euLi:milis(lido[u.uid]), eleLeu:milis(lido[outro]) };
       novos[c.id] = milis(c.t);
-      if (ultimos && c.de && c.de !== u.uid && novos[c.id] > (ultimos[c.id] || 0)) tocou = true;
+      if (ultimos && c.de && c.de !== u.uid && novos[c.id] > (ultimos[c.id] || 0)) tocou = c;
       return c;
     });
     ultimos = novos;
-    if (tocou) somRecebida();
+    if (tocou) avisarMensagem(tocou);
     conversas.sort(function(a,b){ return milis(b.t) - milis(a.t); });
+    verChamadas();
     rota();
   }, falhou);
 });
+/* ---------- avisos ---------- */
+function avisarMensagem(c){
+  var nativo = window.PapoAndroid && PapoAndroid.notificar;
+  if (nativo) PapoAndroid.notificar(c.nome, c.ultima || 'Mensagem');  /* só aparece se o app não estiver na tela */
+  if (!(nativo && document.hidden)) somRecebida();
+}
+
+/* ---------- chamada de vídeo (WebRTC; o banco só entrega o convite e a resposta) ---------- */
+var liga = null, atendidas = {};
+var SERVIDORES = {iceServers:[{urls:['stun:stun.l.google.com:19302','stun:stun1.l.google.com:19302']}]};
+function doc(id){ return db.collection('chats').doc(id); }
+function tela(texto, tocando){
+  $('quem').textContent = liga.nome + '\n' + texto; $('quem').style.whiteSpace = 'pre-line';
+  $('atender').classList.toggle('oculta', !tocando);
+  ['mudo','semvideo','virar','local'].forEach(function(i){ $(i).classList.toggle('oculta', tocando); });
+  $('ligacao').classList.remove('oculta');
+}
+function abrirCamera(l){
+  if (!navigator.mediaDevices) return Promise.reject();
+  return navigator.mediaDevices.getUserMedia({audio:true, video:{facingMode:l.lado}}).then(function(f){
+    if (liga !== l){ f.getTracks().forEach(function(t){ t.stop(); }); throw {code:'cancelada'}; }
+    l.fluxo = f; $('local').srcObject = f; return f;
+  });
+}
+function conexao(l){
+  var pc = new RTCPeerConnection(SERVIDORES); l.pc = pc;
+  l.fluxo.getTracks().forEach(function(t){ pc.addTrack(t, l.fluxo); });
+  pc.ontrack = function(e){ $('remoto').srcObject = e.streams[0]; };
+  pc.onconnectionstatechange = function(){
+    if (liga !== l) return;
+    if (pc.connectionState === 'connected'){ l.conectou = true; clearTimeout(l.prazo); tela('Em chamada', false); }
+    if (pc.connectionState === 'failed'){ encerrar(true); alert('Não foi possível conectar. Tentem com os dois no Wi-Fi.'); }
+  };
+  return pc;
+}
+/* espera juntar os endereços de rede para mandar tudo de uma vez */
+function completa(pc){
+  return new Promise(function(ok){
+    if (pc.iceGatheringState === 'complete') return ok();
+    var p = setTimeout(ok, 4000);
+    pc.addEventListener('icegatheringstatechange', function(){ if (pc.iceGatheringState === 'complete'){ clearTimeout(p); ok(); } });
+  }).then(function(){ return pc.localDescription.sdp; });
+}
+function semCamera(e){
+  if (e && e.code === 'cancelada') return;
+  encerrar(true); alert('Não foi possível iniciar o vídeo. Permita o uso da câmera e do microfone.');
+}
+function chamar(){
+  if (liga || !atual) return;
+  var l = liga = {chat:atual.id, nome:atual.nome, id:eu.uid + Date.now(), lado:'user', minha:true};
+  tela('Chamando...', false);
+  abrirCamera(l).then(function(){
+    var pc = conexao(l);
+    return pc.createOffer().then(function(o){ return pc.setLocalDescription(o); }).then(function(){ return completa(pc); });
+  }).then(function(sdp){
+    if (liga !== l) return;
+    l.enviada = true;
+    l.prazo = setTimeout(function(){ if (liga === l && !l.conectou){ encerrar(true); alert('Sem resposta.'); } }, 45000);
+    return doc(l.chat).update({chamada:{id:l.id, de:eu.uid, estado:'chamando', oferta:sdp, t:Date.now()}});
+  }).catch(semCamera);
+}
+function atender(){
+  var l = liga;
+  if (!l || l.minha || l.atendeu) return;
+  l.atendeu = true; calar(); tela('Conectando...', false);
+  clearTimeout(l.prazo);
+  l.prazo = setTimeout(function(){ if (liga === l && !l.conectou){ encerrar(true); alert('Não foi possível conectar. Tentem com os dois no Wi-Fi.'); } }, 30000);
+  abrirCamera(l).then(function(){
+    var pc = conexao(l);
+    return pc.setRemoteDescription({type:'offer', sdp:l.oferta}).then(function(){ return pc.createAnswer(); })
+      .then(function(a){ return pc.setLocalDescription(a); }).then(function(){ return completa(pc); });
+  }).then(function(sdp){
+    if (liga === l) return doc(l.chat).update({'chamada.resposta':sdp, 'chamada.estado':'atendida'});
+  }).catch(semCamera);
+}
+var campainha = null;
+function tocarChamada(nome){
+  function toque(){ tocar([660, 880, 660, 880], 0.4); if (navigator.vibrate) try { navigator.vibrate(400); } catch(e){} }
+  toque(); campainha = setInterval(toque, 1800);
+  if (window.PapoAndroid && PapoAndroid.chamada) PapoAndroid.chamada(nome);
+}
+function calar(){
+  clearInterval(campainha);
+  if (window.PapoAndroid && PapoAndroid.pararChamada) PapoAndroid.pararChamada();
+}
+function encerrar(avisar){
+  var l = liga; if (!l) return;
+  liga = null; atendidas[l.id] = true; clearTimeout(l.prazo); calar();
+  if (l.pc) l.pc.close();
+  if (l.fluxo) l.fluxo.getTracks().forEach(function(t){ t.stop(); });
+  $('local').srcObject = $('remoto').srcObject = null;
+  $('ligacao').classList.add('oculta');
+  if (avisar && (!l.minha || l.enviada)) doc(l.chat).update({'chamada.estado':'fim'}).catch(function(){});
+}
+function verChamadas(){
+  conversas.forEach(function(c){
+    var x = c.chamada; if (!x) return;
+    if (liga && liga.chat === c.id && x.id === liga.id){
+      if (x.estado === 'fim') encerrar(false);
+      else if (liga.minha && x.resposta && liga.pc && !liga.respondida){
+        liga.respondida = true; tela('Conectando...', false);
+        liga.pc.setRemoteDescription({type:'answer', sdp:x.resposta}).catch(function(){ encerrar(true); });
+      }
+    } else if (!liga && x.estado === 'chamando' && x.de !== eu.uid && !atendidas[x.id] && Math.abs(Date.now() - x.t) < 90000){
+      var l = liga = {chat:c.id, nome:c.nome, id:x.id, lado:'user', oferta:x.oferta};
+      tela('📹 Chamada de vídeo', true); tocarChamada(c.nome);
+      l.prazo = setTimeout(function(){ if (liga === l) encerrar(false); }, 45000);
+    }
+  });
+}
+$('ligar').onclick = chamar;
+$('atender').onclick = atender;
+$('desligar').onclick = function(){ encerrar(true); };
+function alternar(botao, tipo, ligado, desligado){
+  if (!liga || !liga.fluxo) return;
+  liga.fluxo.getTracks().forEach(function(t){
+    if (t.kind === tipo){ t.enabled = !t.enabled; $(botao).textContent = t.enabled ? ligado : desligado; }
+  });
+}
+$('mudo').onclick = function(){ alternar('mudo', 'audio', '🎤', '🔇'); };
+$('semvideo').onclick = function(){ alternar('semvideo', 'video', '📷', '🚫'); };
+$('virar').onclick = function(){
+  var l = liga; if (!l || !l.fluxo || !l.pc) return;
+  var antigo = l.fluxo.getVideoTracks()[0];
+  l.lado = l.lado === 'user' ? 'environment' : 'user';
+  antigo.stop();
+  navigator.mediaDevices.getUserMedia({video:{facingMode:l.lado}}).then(function(f){
+    var novo = f.getVideoTracks()[0];
+    if (liga !== l) return novo.stop();
+    l.fluxo.removeTrack(antigo); l.fluxo.addTrack(novo); $('local').srcObject = l.fluxo;
+    $('local').style.transform = l.lado === 'user' ? 'scaleX(-1)' : 'none';
+    l.pc.getSenders().forEach(function(se){ if (se.track && se.track.kind === 'video') se.replaceTrack(novo); });
+  }).catch(function(){ alert('Não foi possível trocar de câmera.'); });
+};
+
 /* ---------- contatos ---------- */
 function adicionar(uid){
   if (uid === eu.uid) return alert('Este é o seu próprio convite. Envie-o para outra pessoa.');
