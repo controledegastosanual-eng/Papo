@@ -124,6 +124,10 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
     <h2>Som</h2>
     <button class="largo" id="som"></button>
     <button class="largo" id="testar">Ouvir o som</button>
+    <h2>Diagnóstico</h2>
+    <p id="diag" style="white-space:pre-line;line-height:1.6;font-size:14px"></p>
+    <button class="largo" id="tavisar">Testar aviso (desligue a tela)</button>
+    <button class="largo" id="tcamera">Testar câmera e microfone</button>
     <h2>Conta</h2>
     <button class="largo" id="sair">Sair da conta</button>
   </div>
@@ -437,7 +441,7 @@ auth.onAuthStateChanged(function(u){
 /* ---------- avisos ---------- */
 function avisarMensagem(c){
   var nativo = window.PapoAndroid && PapoAndroid.notificar;
-  if (nativo) PapoAndroid.notificar(c.nome, c.ultima || 'Mensagem');  /* só aparece se o app não estiver na tela */
+  if (nativo) try { PapoAndroid.notificar(c.nome, c.ultima || 'Mensagem'); } catch(e){}  /* só aparece se o app não estiver na tela */
   if (!(nativo && document.hidden)) somRecebida();
 }
 
@@ -544,6 +548,29 @@ function verChamadas(){
     }
   });
 }
+/* ---------- diagnóstico ---------- */
+function versaoApp(){
+  if (!window.PapoAndroid) return 'navegador (não é o APK)';
+  return PapoAndroid.notificar ? 'APK 2.0 (novo)' : 'APK antigo: instale o novo';
+}
+function diagnosticar(extra){ $('diag').textContent = 'Você está usando: ' + versaoApp() + (extra ? '\n' + extra : ''); }
+$('tavisar').onclick = function(){
+  if (!window.PapoAndroid || !PapoAndroid.notificar) return diagnosticar('O aviso só existe no APK 2.0.');
+  diagnosticar('Desligue a tela AGORA. O aviso sai em 8 segundos.');
+  setTimeout(function(){
+    try { PapoAndroid.notificar('Teste do Papo', 'Se você ouviu, os avisos funcionam'); diagnosticar('Aviso enviado.'); }
+    catch(e){ diagnosticar('Erro no aviso: ' + e.message); }
+  }, 8000);
+};
+$('tcamera').onclick = function(){
+  diagnosticar('Testando...');
+  if (!navigator.mediaDevices) return diagnosticar('Este app não tem acesso à câmera.');
+  navigator.mediaDevices.getUserMedia({audio:true, video:true}).then(function(f){
+    f.getTracks().forEach(function(t){ t.stop(); }); diagnosticar('Câmera e microfone: funcionando ✓');
+  }).catch(function(e){ diagnosticar('Câmera ou microfone: falhou (' + e.name + ')'); });
+};
+$('ajustes').addEventListener('click', function(){ diagnosticar(); });
+
 $('ligar').onclick = chamar;
 $('atender').onclick = atender;
 $('desligar').onclick = function(){ encerrar(true); };
