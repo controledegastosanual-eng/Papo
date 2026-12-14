@@ -181,6 +181,10 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
 <script src="https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore-compat.js"></script>
 <script>
 var $ = function(id){ return document.getElementById(id); };
+var jaAvisou = {};
+function mostrarFalha(t){ t = String(t).slice(0,200); if (!jaAvisou[t]){ jaAvisou[t] = true; alert('Falha no app: ' + t); } }
+window.addEventListener('error', function(e){ if (e.message) mostrarFalha(e.message + ' (linha ' + e.lineno + ')'); });
+window.addEventListener('unhandledrejection', function(e){ mostrarFalha((e.reason && (e.reason.message || e.reason.code)) || e.reason); });
 var SITE = 'https://controledegastosanual-eng.github.io/Papo/';
 function aviso(t){ $('aviso').textContent = t; }
 
@@ -249,7 +253,7 @@ function tocar(notas, volume){
   });
 }
 function somRecebida(){ tocar([880, 1318], 0.35); if (navigator.vibrate) try { navigator.vibrate(120); } catch(e){} }
-function somEnviada(){ tocar([620], 0.12); }
+function somEnviada(){ try { tocar([620], 0.12); } catch(e){} }
 
 if (!window.firebase) aviso('Sem internet. Feche e abra o app de novo.');
 firebase.initializeApp({
