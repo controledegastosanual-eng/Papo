@@ -51,6 +51,11 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
 #botoes{position:absolute;left:0;right:0;bottom:26px;display:flex;justify-content:center}
 #botoes button{width:60px;height:60px;border-radius:50%;border:0;margin:0 8px;font-size:24px;background:rgba(255,255,255,.25);color:#fff}
 #botoes .verde{background:#2e7d32}#botoes .vermelho{background:#c62828}
+#novogrupo{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:5}
+#novogrupo .caixa{max-height:85%;display:flex;flex-direction:column}
+#gcontatos{overflow-y:auto;margin:6px 0}
+#gcontatos label{display:flex;align-items:center;padding:10px 4px;font-size:16px}
+#gcontatos input{width:22px;height:22px;margin:0 12px 0 0}
 #emojis{display:flex;flex-wrap:wrap;background:#fff;max-height:150px;overflow-y:auto}
 #emojis button{background:none;border:0;font-size:26px;width:14.28%;padding:6px 0}
 #barra{display:flex;align-items:center;padding:6px;background:var(--fundo)}
@@ -84,7 +89,7 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
 <body>
 
 <div class="tela" id="inicio">
-  <header><h1>Papo</h1><button id="convidar">Convidar</button><button id="ajustes" aria-label="Ajustes">⚙️</button></header>
+  <header><h1>Papo</h1><button id="gnovo" aria-label="Novo grupo">👥</button><button id="convidar">Convidar</button><button id="ajustes" aria-label="Ajustes">⚙️</button></header>
   <input id="busca" placeholder="Pesquisar conversa">
   <div id="lista"></div>
   <button id="novo" aria-label="Adicionar contato">+</button>
@@ -95,7 +100,7 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
     <button id="voltar" aria-label="Voltar">←</button>
     <div class="avatar" id="foto"></div>
     <h1 id="titulo"></h1>
-    <button id="ligar" aria-label="Chamada de vídeo">📹</button>
+    <button id="conv" class="oculta" aria-label="Convidar para o grupo">➕</button><button id="ligar" aria-label="Chamada de vídeo">📹</button>
   </header>
   <div id="msgs"></div>
   <div id="emojis" class="oculta"></div>
@@ -160,6 +165,16 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
   </div>
 </div>
 
+<div id="novogrupo" class="oculta">
+  <div class="caixa">
+    <b>Novo grupo</b>
+    <input id="gnome" maxlength="30" placeholder="Nome do grupo">
+    <div id="gcontatos"></div>
+    <p style="font-size:13px;color:#666">Quem não estiver na lista pode entrar pelo link de convite, dentro do grupo.</p>
+    <div><button id="gcancelar">Cancelar</button><button id="gcriar">Criar</button></div>
+  </div>
+</div>
+
 <div id="menu" class="oculta">
   <div>
     <button id="mcopiar">📋 Copiar texto</button>
@@ -189,6 +204,8 @@ window.addEventListener('unhandledrejection', function(e){ mostrarFalha((e.reaso
 var SITE = 'https://controledegastosanual-eng.github.io/Papo/';
 function aviso(t){ $('aviso').textContent = t; }
 
+var conviteG = new URLSearchParams(location.search).get('g');
+try { if (conviteG) localStorage.setItem('papo-grupo', conviteG); else conviteG = localStorage.getItem('papo-grupo'); } catch(e){}
 var convite = new URLSearchParams(location.search).get('c');
 try { if (convite) localStorage.setItem('papo-convite', convite); else convite = localStorage.getItem('papo-convite'); } catch(e){}
 
@@ -266,6 +283,7 @@ firebase.initializeApp({
   appId: "1:1094340663921:web:b9d304169c49980afb99d0"
 });
 var auth = firebase.auth(), db = firebase.firestore();
+var perfilPronto = Promise.resolve(), gchaves = {}, admitindo = {};
 var eu = null, meuNome = '', conversas = [], atual = null, msgs = [], pararLista = null, pararMsgs = null, aoConfirmar = null;
 var LIMITE = 700 * 1024;
 var vistos = {}, vez = 0, ultimos = null, marcado = 0;
@@ -414,10 +432,16 @@ auth.onAuthStateChanged(function(u){
   if (window.PapoAndroid && PapoAndroid.ativo) PapoAndroid.ativo(!!u);
   eu = u; par = null; conversas = []; atual = null; msgs = []; ultimos = null; vez++; limparVistos();
   $('login').classList.toggle('oculta', !!u);
-  if (!u){ aviso(convite ? 'Você foi convidado! Entre ou crie sua conta.' : ''); location.hash = ''; rota(); return; }
+  if (!u){ aviso(convite || conviteG ? 'Você foi convidado! Entre ou crie sua conta.' : ''); location.hash = ''; rota(); return; }
   $('lsenha').value = ''; aviso('');
   meuNome = u.displayName || nomeNovo || u.email.split('@')[0];
-  gravarPerfil(meuNome).then(function(){
+  perfilPronto = gravarPerfil(meuNome);
+  perfilPronto.then(function(){
+    if (conviteG){
+      var g = conviteG; conviteG = null;
+      try { localStorage.removeItem('papo-grupo'); } catch(e){}
+      entrarGrupo(g);
+    }
     if (convite){
       var c = convite; convite = null;
       try { localStorage.removeItem('papo-convite'); } catch(e){}
@@ -429,9 +453,10 @@ auth.onAuthStateChanged(function(u){
     conversas = q.docs.map(function(d){
       var x = d.data({serverTimestamps:'estimate'});
       var outro = x.membros[0] === u.uid ? x.membros[1] : x.membros[0];
-      var lido = x.lido || {};
-      var c = { id:d.id, outro:outro, nome:(x.nomes && x.nomes[outro]) || 'Contato', ultima:x.ultima || '', t:x.t || null, de:x.de || '',
-                chamada:x.chamada || null, apagadas:x.apagadas || {}, ocultas:(x.ocultas || {})[u.uid] || {}, euLi:milis(lido[u.uid]), eleLeu:milis(lido[outro]) };
+      var lido = x.lido || {}, grupo = x.tipo === 'grupo';
+      var c = { id:d.id, outro:grupo ? '' : outro, grupo:grupo, chaves:x.chaves || {}, pendentes:x.pendentes || [], membros:x.membros, nomes:x.nomes || {},
+                nome:grupo ? (x.nome || 'Grupo') : ((x.nomes && x.nomes[outro]) || 'Contato'), ultima:x.ultima || '', t:x.t || null, de:x.de || '',
+                chamada:x.chamada || null, apagadas:x.apagadas || {}, ocultas:(x.ocultas || {})[u.uid] || {}, euLi:milis(lido[u.uid]), eleLeu:grupo ? 0 : milis(lido[outro]) };
       novos[c.id] = milis(c.t);
       if (ultimos && c.de && c.de !== u.uid && novos[c.id] > (ultimos[c.id] || 0)) tocou = c;
       return c;
@@ -440,6 +465,7 @@ auth.onAuthStateChanged(function(u){
     if (tocou) avisarMensagem(tocou);
     conversas.sort(function(a,b){ return milis(b.t) - milis(a.t); });
     verChamadas();
+    admitir();
     rota();
   }, falhou);
 });
@@ -621,6 +647,103 @@ $('virar').onclick = function(){
   }).catch(function(){ alert('Não foi possível trocar de câmera.'); });
 };
 
+/* ---------- grupos: uma chave só por grupo, entregue a cada membro já cifrada ---------- */
+function embrulhar(pubDest, raw){
+  var iv = crypto.getRandomValues(new Uint8Array(12));
+  return chaveComum(pubDest).then(function(k){ return crypto.subtle.encrypt({name:'AES-GCM', iv:iv}, k, raw); })
+    .then(function(c){ return {de:b64(par.pub), iv:b64(iv), c:b64(new Uint8Array(c))}; });
+}
+function abrirChave(id, chaves){
+  if (gchaves[id]) return Promise.resolve(gchaves[id]);
+  var w = chaves[eu.uid]; if (!w || !par) return Promise.resolve(null);
+  return chaveComum(deB64(w.de)).then(function(k){ return crypto.subtle.decrypt({name:'AES-GCM', iv:deB64(w.iv)}, k, deB64(w.c)); })
+    .then(function(b){ return (gchaves[id] = new Uint8Array(b)); }).catch(function(){ return null; });
+}
+function mandarGrupo(cab, corpo, resumo){
+  var c = atual, id = c.id, de = eu.uid, iv = crypto.getRandomValues(new Uint8Array(12));
+  return perfilPronto.then(function(){ return abrirChave(id, c.chaves); }).then(function(raw){
+    if (!raw){ alert('Você ainda não recebeu a chave do grupo. Peça a um membro para abrir o Papo.'); return false; }
+    return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']).then(function(k){
+      return crypto.subtle.encrypt({name:'AES-GCM', iv:iv, additionalData:cod.encode(id + '|' + de)}, k, empacotar(cab, corpo));
+    }).then(function(cif){
+      var tudo = new Uint8Array(1 + cif.byteLength); tudo[0] = 2; tudo.set(new Uint8Array(cif), 1);
+      var chat = db.collection('chats').doc(id), agora = firebase.firestore.FieldValue.serverTimestamp(), lote = db.batch();
+      lote.set(chat.collection('msgs').doc(), {de:de, t:agora, c:firebase.firestore.Blob.fromUint8Array(tudo), iv:firebase.firestore.Blob.fromUint8Array(iv)});
+      lote.update(chat, {ultima:resumo, de:de, t:agora});
+      somEnviada(); lote.commit().catch(falhou);
+      return true;
+    });
+  }).catch(function(e){ falhou(e); return false; });
+}
+/* quem entrou pelo link fica pendente até um membro abrir o app e entregar a chave */
+function admitir(){
+  conversas.forEach(function(c){
+    if (!c.grupo) return;
+    var novos = c.pendentes.filter(function(u){ return c.membros.indexOf(u) < 0 && !admitindo[c.id + u]; });
+    if (!novos.length) return;
+    perfilPronto.then(function(){ return abrirChave(c.id, c.chaves); }).then(function(raw){
+      if (!raw) return;
+      novos.forEach(function(u){
+        admitindo[c.id + u] = true;
+        db.collection('users').doc(u).get().then(function(d){
+          if (!d.exists || !d.data().pub) throw 0;
+          return embrulhar(deB64(d.data().pub), raw).then(function(w){
+            var F = firebase.firestore.FieldValue, o = {membros:F.arrayUnion(u), pendentes:F.arrayRemove(u)};
+            o['chaves.' + u] = w; o['nomes.' + u] = d.data().nome;
+            return doc(c.id).update(o);
+          });
+        }).catch(function(){ delete admitindo[c.id + u]; });
+      });
+    });
+  });
+}
+function entrarGrupo(id){
+  var ja = conversas.filter(function(c){ return c.id === id; })[0];
+  if (ja){ location.hash = 'chat-' + id; return; }
+  doc(id).update({pendentes:firebase.firestore.FieldValue.arrayUnion(eu.uid)})
+    .then(function(){ alert('Pedido enviado! Você entra no grupo quando um membro abrir o Papo.'); }).catch(falhou);
+}
+function criarGrupo(nome, uids){
+  var raw = crypto.getRandomValues(new Uint8Array(32)), id = db.collection('chats').doc().id;
+  perfilPronto.then(function(){ return Promise.all(uids.map(function(u){ return db.collection('users').doc(u).get(); })); }).then(function(ds){
+    var sem = ds.filter(function(d){ return !d.exists || !d.data().pub; });
+    if (sem.length) return alert('Peça para ' + sem.map(function(d){ return d.exists ? d.data().nome : 'um contato'; }).join(', ') + ' abrir o Papo atualizado.');
+    var nomes = {}, chaves = {}, pubs = {}, todos = [eu.uid].concat(uids);
+    nomes[eu.uid] = meuNome; pubs[eu.uid] = par.pub;
+    ds.forEach(function(d){ nomes[d.id] = d.data().nome; pubs[d.id] = deB64(d.data().pub); });
+    return Promise.all(todos.map(function(u){ return embrulhar(pubs[u], raw).then(function(w){ chaves[u] = w; }); }))
+      .then(function(){ return doc(id).set({tipo:'grupo', nome:nome, admin:eu.uid, membros:todos, nomes:nomes, chaves:chaves}); })
+      .then(function(){ gchaves[id] = raw; location.hash = 'chat-' + id; });
+  }).catch(falhou);
+}
+$('gnovo').onclick = function(){
+  $('gnome').value = ''; $('gcontatos').innerHTML = '';
+  var vistos = {};
+  conversas.filter(function(c){ return !c.grupo && c.outro && !vistos[c.outro] && (vistos[c.outro] = 1); }).forEach(function(c){
+    var l = el('label'), i = el('input'); i.type = 'checkbox'; i.value = c.outro;
+    l.appendChild(i); l.appendChild(document.createTextNode(c.nome)); $('gcontatos').appendChild(l);
+  });
+  if (!$('gcontatos').firstChild) $('gcontatos').appendChild(el('p','','Nenhum contato ainda. Crie o grupo depois de adicionar contatos, ou convide por link.'));
+  $('novogrupo').classList.remove('oculta');
+};
+$('gcancelar').onclick = function(){ $('novogrupo').classList.add('oculta'); };
+$('gcriar').onclick = function(){
+  var nome = $('gnome').value.trim().slice(0,30);
+  var uids = Array.prototype.map.call($('gcontatos').querySelectorAll('input:checked'), function(i){ return i.value; });
+  if (!nome) return alert('Dê um nome ao grupo.');
+  if (!uids.length) return alert('Escolha pelo menos um contato.');
+  if (uids.length > 40) return alert('Máximo de 40 participantes.');
+  $('novogrupo').classList.add('oculta'); criarGrupo(nome, uids);
+};
+$('conv').onclick = function(){
+  var link = SITE + '?g=' + atual.id;
+  perguntar('Link do grupo. Toque em OK para copiar e envie a quem quiser.', link, function(){
+    $('modal').classList.remove('oculta'); $('resposta').value = link; $('resposta').select();
+    var copiou = false; try { copiou = document.execCommand('copy'); } catch(e){}
+    fechar(); alert(copiou ? 'Link copiado!' : 'Não foi possível copiar. Toque em ➕ e segure o link.');
+  });
+};
+
 /* ---------- contatos ---------- */
 function adicionar(uid){
   if (uid === eu.uid) return alert('Este é o seu próprio convite. Envie-o para outra pessoa.');
@@ -641,7 +764,7 @@ function desenharLista(){
     if (c.nome.toLowerCase().indexOf(filtro) < 0) return;
     var nova = c.de && c.de !== eu.uid && milis(c.t) > c.euLi;
     var item = el('div', nova ? 'item nova' : 'item'), info = el('div','info'), lado = el('div','lado');
-    item.appendChild(el('div','avatar', Array.from(c.nome)[0].toUpperCase()));
+    item.appendChild(el('div','avatar', c.grupo ? '👥' : Array.from(c.nome)[0].toUpperCase()));
     info.appendChild(el('b','',c.nome));
     info.appendChild(el('span','', c.ultima ? (c.de === eu.uid ? 'Você: ' : '') + c.ultima : 'Toque para conversar'));
     item.appendChild(info);
@@ -663,6 +786,10 @@ function desenharMsgs(){
     var d = dia(m.t), meu = m.de === eu.uid;
     if (d !== diaAntes){ caixa.appendChild(el('div','dia',d)); diaAntes = d; deAntes = ''; }
     var b = el('div', 'balao' + (meu ? ' eu' : '') + (m.de !== deAntes ? ' ponta' : '')), v = m.v;
+    if (atual && atual.grupo && !meu && m.de !== deAntes){
+      var quem = el('b','', atual.nomes[m.de] || 'Alguém'); quem.style.cssText = 'display:block;font-size:13px;color:#075e54;margin-bottom:2px';
+      b.appendChild(quem);
+    }
     deAntes = m.de;
     var apagada = !!apagadas[m.id];
     segurar(b, m, apagada);
@@ -745,11 +872,15 @@ function marcarLido(){
 document.addEventListener('visibilitychange', marcarLido);
 
 /* abre o formato automático e também o que foi enviado nas versões anteriores */
-function abrirMsg(id, chat, x, antiga){
+function abrirMsg(id, chat, x, antiga, gk){
   if (vistos[id]) return Promise.resolve(vistos[id]);
   if (!x.c) return Promise.resolve({texto:x.texto || ''});
   var c = x.c.toUint8Array(), iv = x.iv.toUint8Array(), ler;
-  if (automatica(c)){
+  if (c[0] === 2 && gk){
+    ler = crypto.subtle.importKey('raw', gk, 'AES-GCM', false, ['decrypt']).then(function(k){
+      return crypto.subtle.decrypt({name:'AES-GCM', iv:iv, additionalData:cod.encode(chat + '|' + x.de)}, k, c.subarray(1));
+    }).then(function(b){ return new Uint8Array(b); });
+  } else if (automatica(c)){
     var de = c.subarray(1, 66), para = c.subarray(66, 131);
     var outro = par && igual(de, par.pub) ? para : par && igual(para, par.pub) ? de : null;
     ler = !outro ? Promise.reject() : chaveComum(outro).then(function(k){
@@ -770,14 +901,16 @@ function abrirMsg(id, chat, x, antiga){
 
 function ouvir(id){
   var minha = vez, ordem = 0;
-  lerChave(id).then(function(chave){
+  var gr = atual && atual.grupo ? perfilPronto.then(function(){ return abrirChave(id, atual.chaves); }) : Promise.resolve(null);
+  Promise.all([lerChave(id), gr]).then(function(r){
+    var chave = r[0], gk = r[1];
     if (minha !== vez) return;
     pararMsgs = db.collection('chats').doc(id).collection('msgs').orderBy('t').limitToLast(50)
       .onSnapshot({includeMetadataChanges:true}, function(q){
         var n = ++ordem;
         Promise.all(q.docs.map(function(d){
           var x = d.data({serverTimestamps:'estimate'});
-          return new Promise(function(ok){ ok(abrirMsg(d.id, id, x, chave)); })
+          return new Promise(function(ok){ ok(abrirMsg(d.id, id, x, chave, gk)); })
             .catch(function(){ return {texto:'⚠️ Não foi possível abrir esta mensagem.'}; }).then(function(v){
             return {id:d.id, de:x.de, t:x.t, v:v, pendente:d.metadata.hasPendingWrites};
           });
@@ -806,14 +939,15 @@ function rota(){
     if (c){
       ouvir(c.id);
       var minha = vez;
-      pararOutro = db.collection('users').doc(c.outro).onSnapshot(function(d){
+      if (!c.grupo) pararOutro = db.collection('users').doc(c.outro).onSnapshot(function(d){
         var x = d.data();
         if (minha === vez) parOutro = x && x.pub ? deB64(x.pub) : null;
       }, falhou);
     }
   }
   if (c){
-    $('titulo').textContent = c.nome; $('foto').textContent = Array.from(c.nome)[0].toUpperCase();
+    $('titulo').textContent = c.nome; $('foto').textContent = c.grupo ? '👥' : Array.from(c.nome)[0].toUpperCase();
+    $('ligar').classList.toggle('oculta', c.grupo); $('conv').classList.toggle('oculta', !c.grupo);
     marcarLido(); if (releu) desenharMsgs();
   } else if (config) desenharAjustes();
   else if (eu) desenharLista();
@@ -821,6 +955,7 @@ function rota(){
 
 function mandar(cab, corpo, resumo){
   if (!atual) return Promise.resolve(false);
+  if (atual.grupo) return mandarGrupo(cab, corpo, resumo);
   if (!par || !parOutro){
     alert('Aguarde um instante. Se continuar, peça para ' + atual.nome + ' abrir o Papo atualizado.');
     return Promise.resolve(false);
@@ -912,6 +1047,8 @@ $('convidar').onclick = function(){
 };
 $('novo').onclick = function(){
   perguntar('Cole o link de convite que você recebeu', '', function(v){
+    var g = v.match(/[?&]g=([A-Za-z0-9]+)/);
+    if (g) return entrarGrupo(g[1]);
     var m = v.match(/[?&]c=([A-Za-z0-9]+)/);
     adicionar(m ? m[1] : v.replace(/[^A-Za-z0-9]/g,''));
   });
