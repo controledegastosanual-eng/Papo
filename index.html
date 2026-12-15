@@ -283,7 +283,7 @@ firebase.initializeApp({
   appId: "1:1094340663921:web:b9d304169c49980afb99d0"
 });
 var auth = firebase.auth(), db = firebase.firestore();
-var perfilPronto = Promise.resolve(), gchaves = {}, admitindo = {};
+var perfilPronto = Promise.resolve(), gchaves = {}, admitindo = {}, pediu = {}, tentouChave = {};
 var eu = null, meuNome = '', conversas = [], atual = null, msgs = [], pararLista = null, pararMsgs = null, aoConfirmar = null;
 var LIMITE = 700 * 1024;
 var vistos = {}, vez = 0, ultimos = null, marcado = 0;
@@ -679,7 +679,7 @@ function mandarGrupo(cab, corpo, resumo){
 function admitir(){
   conversas.forEach(function(c){
     if (!c.grupo) return;
-    var novos = c.pendentes.filter(function(u){ return c.membros.indexOf(u) < 0 && !admitindo[c.id + u]; });
+    var novos = c.pendentes.filter(function(u){ return u !== eu.uid && !admitindo[c.id + u]; });
     if (!novos.length) return;
     perfilPronto.then(function(){ return abrirChave(c.id, c.chaves); }).then(function(raw){
       if (!raw) return;
@@ -690,7 +690,7 @@ function admitir(){
           return embrulhar(deB64(d.data().pub), raw).then(function(w){
             var F = firebase.firestore.FieldValue, o = {membros:F.arrayUnion(u), pendentes:F.arrayRemove(u)};
             o['chaves.' + u] = w; o['nomes.' + u] = d.data().nome;
-            return doc(c.id).update(o);
+            return doc(c.id).update(o).then(function(){ delete admitindo[c.id + u]; });
           });
         }).catch(function(){ delete admitindo[c.id + u]; });
       });
@@ -901,7 +901,10 @@ function abrirMsg(id, chat, x, antiga, gk){
 
 function ouvir(id){
   var minha = vez, ordem = 0;
-  var gr = atual && atual.grupo ? perfilPronto.then(function(){ return abrirChave(id, atual.chaves); }) : Promise.resolve(null);
+  var gr = atual && atual.grupo ? perfilPronto.then(function(){ return abrirChave(id, atual.chaves); }).then(function(raw){
+    if (!raw && !pediu[id]){ pediu[id] = 1; doc(id).update({pendentes:firebase.firestore.FieldValue.arrayUnion(eu.uid)}).catch(function(){}); }
+    return raw;
+  }) : Promise.resolve(null);
   Promise.all([lerChave(id), gr]).then(function(r){
     var chave = r[0], gk = r[1];
     if (minha !== vez) return;
@@ -943,6 +946,15 @@ function rota(){
         var x = d.data();
         if (minha === vez) parOutro = x && x.pub ? deB64(x.pub) : null;
       }, falhou);
+    }
+  }
+  if (c && c.grupo){
+    var sg = JSON.stringify(c.chaves[eu.uid] || 0);
+    if (mudou) tentouChave[c.id] = sg;
+    else if (!gchaves[c.id] && tentouChave[c.id] !== sg){
+      tentouChave[c.id] = sg;
+      if (pararMsgs){ pararMsgs(); pararMsgs = null; }
+      ouvir(c.id);
     }
   }
   if (c){
