@@ -27,12 +27,15 @@ service cloud.firestore {
           && request.auth.uid in resource.data.membros
           && request.resource.data.membros == resource.data.membros
           && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['ultima', 'de', 't', 'lido', 'apagadas', 'ocultas', 'chamada', 'nomes', 'fotos', 'prova', 'piv'])
+            .hasOnly(['ultima', 'de', 't', 'lido', 'apagadas', 'ocultas', 'chamada', 'nomes', 'fotos', 'ocultasLista', 'prova', 'piv'])
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['nomes'])
             || request.resource.data.get('nomes', {}).diff(resource.data.get('nomes', {}))
               .affectedKeys().hasOnly([request.auth.uid]))
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['fotos'])
             || request.resource.data.get('fotos', {}).diff(resource.data.get('fotos', {}))
+              .affectedKeys().hasOnly([request.auth.uid]))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['ocultasLista'])
+            || request.resource.data.get('ocultasLista', {}).diff(resource.data.get('ocultasLista', {}))
               .affectedKeys().hasOnly([request.auth.uid]))
           && (!('prova' in resource.data)
               || (request.resource.data.prova == resource.data.prova
@@ -45,9 +48,12 @@ service cloud.firestore {
           && request.resource.data.admin == resource.data.admin
           && request.resource.data.membros == resource.data.membros
           && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['ultima', 'de', 't', 'lido', 'apagadas', 'ocultas', 'nomes'])
+            .hasOnly(['ultima', 'de', 't', 'lido', 'apagadas', 'ocultas', 'nomes', 'ocultasLista'])
           && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['nomes'])
             || request.resource.data.get('nomes', {}).diff(resource.data.get('nomes', {}))
+              .affectedKeys().hasOnly([request.auth.uid]))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['ocultasLista'])
+            || request.resource.data.get('ocultasLista', {}).diff(resource.data.get('ocultasLista', {}))
               .affectedKeys().hasOnly([request.auth.uid]))
         )
         ||

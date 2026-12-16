@@ -48,9 +48,13 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
 #selecoes button{border:0;border-radius:8px;padding:8px;background:#f1f1f4}
 #selecoes .perigo{color:#c62828}
 #menu{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;z-index:6}
+#menuConversa{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;z-index:6}
 #menu div{width:100%;background:#fff;border-radius:16px 16px 0 0;padding:8px}
 #menu button{display:block;width:100%;padding:16px;border:0;background:none;font-size:16px;text-align:left}
+#menuConversa .acoes{width:100%;background:#fff;border-radius:16px 16px 0 0;padding:8px}
+#menuConversa button{display:block;width:100%;padding:16px;border:0;background:none;font-size:16px;text-align:left}
 #menu .perigo{color:#c62828}
+#menuConversa .perigo{color:#c62828}
 #ligacao{position:fixed;top:0;left:0;right:0;bottom:0;background:#111;color:#fff;z-index:7}
 #remoto{width:100%;height:100%;object-fit:cover}
 #local{position:absolute;right:12px;top:70px;width:28%;max-height:32%;object-fit:cover;border-radius:10px;border:2px solid #fff;background:#222;transform:scaleX(-1)}
@@ -103,7 +107,7 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
 
 <div class="tela" id="inicio">
   <header><h1>Papo</h1><button id="gnovo" aria-label="Novo grupo">👥</button><button id="convidar">Convidar</button><button id="ajustes" aria-label="Ajustes">⚙️</button></header>
-  <input id="busca" placeholder="Pesquisar conversa">
+  <input id="busca" placeholder="Pesquisar conversa · segure para opções">
   <div id="lista"></div>
   <button id="novo" aria-label="Adicionar contato">+</button>
 </div>
@@ -208,6 +212,14 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
     <button id="mmim" class="perigo">🗑️ Apagar para mim</button>
     <button id="mtodos" class="perigo">🗑️ Apagar para todos</button>
     <button id="mcancelar">Cancelar</button>
+  </div>
+</div>
+<div id="menuConversa" class="oculta">
+  <div class="acoes">
+    <b id="nomeConversaMenu" style="display:block;padding:12px 16px"></b>
+    <button id="removerConversa" class="perigo">🗑️ Excluir conversa para mim</button>
+    <button id="apagarGrupoTodos" class="perigo oculta">🗑️ Excluir grupo para todos</button>
+    <button id="cancelarMenuConversa">Cancelar</button>
   </div>
 </div>
 <div id="anexoUnico" class="oculta" style="position:fixed;inset:0;background:#111e;z-index:9;align-items:center;justify-content:center;padding:20px">
@@ -566,11 +578,19 @@ auth.onAuthStateChanged(function(u){
       var x = d.data({serverTimestamps:'estimate'});
       var outro = x.membros[0] === u.uid ? x.membros[1] : x.membros[0];
       var lido = x.lido || {}, grupo = x.tipo === 'grupo';
-      var c = { id:d.id, outro:grupo ? '' : outro, grupo:grupo, admin:x.admin || '', deleting:!!x.deleting, foto:x.foto || '', fotos:x.fotos || {}, chaves:x.chaves || {}, pendentes:x.pendentes || [], membros:x.membros, nomes:x.nomes || {},
+      var c = { id:d.id, outro:grupo ? '' : outro, grupo:grupo, admin:x.admin || '', deleting:!!x.deleting, ocultaLista:!!(x.ocultasLista && x.ocultasLista[u.uid]), ocultaDesde:x.ocultasLista && x.ocultasLista[u.uid], foto:x.foto || '', fotos:x.fotos || {}, chaves:x.chaves || {}, pendentes:x.pendentes || [], membros:x.membros, nomes:x.nomes || {},
                 nome:grupo ? (x.nome || 'Grupo') : ((x.nomes && x.nomes[outro]) || 'Contato'), ultima:x.ultima || '', t:x.t || null, de:x.de || '',
                 chamada:x.chamada || null, apagadas:x.apagadas || {}, ocultas:(x.ocultas || {})[u.uid] || {}, euLi:milis(lido[u.uid]), eleLeu:grupo ? 0 : milis(lido[outro]) };
       novos[c.id] = milis(c.t);
-      if (ultimos && c.de && c.de !== u.uid && novos[c.id] > (ultimos[c.id] || 0)) tocou = c;
+      var ocultadaEm = c.ocultaDesde && typeof c.ocultaDesde.toMillis === 'function' ? milis(c.ocultaDesde) : 0;
+      if (c.ocultaLista && c.de && c.de !== u.uid && novos[c.id] > ocultadaEm){
+        tocou = c;
+        if (c.ocultaLista){
+          c.ocultaLista = false;
+          var reexibir = {}; reexibir['ocultasLista.' + u.uid] = firebase.firestore.FieldValue.delete();
+          doc(c.id).update(reexibir).catch(falhou);
+        }
+      }
       return c;
     });
     ultimos = novos;
@@ -1011,7 +1031,10 @@ function adicionar(uid){
     var membros = [eu.uid, uid].sort(), id = membros.join('_'), ref = db.collection('chats').doc(id);
     return ref.get().then(function(existente){
       if (existente.exists){
-        var campos = {}; campos['nomes.' + eu.uid] = meuNome; campos['fotos.' + eu.uid] = fotoPerfil;
+        var campos = {};
+        campos['nomes.' + eu.uid] = meuNome;
+        campos['fotos.' + eu.uid] = fotoPerfil;
+        campos['ocultasLista.' + eu.uid] = firebase.firestore.FieldValue.delete();
         return ref.update(campos);
       }
       var nomes = {}, fotos = {};
@@ -1024,10 +1047,48 @@ function adicionar(uid){
 }
 
 /* ---------- telas ---------- */
+var conversaSelecionada = null;
+function fecharMenuConversa(){
+  $('menuConversa').classList.add('oculta');
+  conversaSelecionada = null;
+}
+function abrirMenuConversa(c){
+  if (!c || c.deleting) return;
+  conversaSelecionada = c;
+  $('nomeConversaMenu').textContent = c.nome;
+  $('removerConversa').textContent = c.grupo ? '🗑️ Remover grupo da minha lista' : '🗑️ Excluir conversa para mim';
+  $('apagarGrupoTodos').classList.toggle('oculta', !c.grupo || c.admin !== eu.uid);
+  $('menuConversa').classList.remove('oculta');
+}
+function removerDaMinhaLista(){
+  var c = conversaSelecionada;
+  if (!c || c.ocultaLista) return fecharMenuConversa();
+  var texto = c.grupo ? 'Remover este grupo da sua lista? Ele voltará se alguém enviar uma nova mensagem.' :
+    'Excluir esta conversa da sua lista? Ela voltará se você receber uma nova mensagem.';
+  if (!confirm(texto)) return;
+  var alteracao = {}; alteracao['ocultasLista.' + eu.uid] = firebase.firestore.FieldValue.serverTimestamp();
+  doc(c.id).update(alteracao).then(function(){
+    c.ocultaLista = true;
+    fecharMenuConversa();
+    desenharLista();
+  }).catch(falhou);
+}
+$('removerConversa').onclick = removerDaMinhaLista;
+$('apagarGrupoTodos').onclick = function(){
+  var c = conversaSelecionada;
+  if (!c || !c.grupo || c.admin !== eu.uid) return;
+  fecharMenuConversa();
+  excluirGrupo(c);
+};
+$('cancelarMenuConversa').onclick = fecharMenuConversa;
+$('menuConversa').onclick = function(e){ if (e.target === $('menuConversa')) fecharMenuConversa(); };
+
 function desenharLista(){
   var filtro = $('busca').value.toLowerCase();
   $('lista').innerHTML = '';
+  var exibidas = 0;
   conversas.forEach(function(c){
+    if (c.ocultaLista) return;
     if (c.nome.toLowerCase().indexOf(filtro) < 0) return;
     var nova = c.de && c.de !== eu.uid && milis(c.t) > c.euLi;
     var item = el('div', nova ? 'item nova' : 'item'), info = el('div','info'), lado = el('div','lado');
@@ -1040,10 +1101,26 @@ function desenharLista(){
     lado.appendChild(el('div','', dia(c.t) === 'Hoje' ? hora(c.t) : dia(c.t)));
     if (nova) lado.appendChild(el('span','bola'));
     item.appendChild(lado);
-    item.onclick = function(){ location.hash = 'chat-' + c.id; };
+    var ignorarCliqueAte = 0, espera = null;
+    function abrirOpcoes(){
+      ignorarCliqueAte = Date.now() + 900;
+      abrirMenuConversa(c);
+    }
+    item.addEventListener('touchstart',function(){
+      espera = setTimeout(abrirOpcoes,550);
+    },{passive:true});
+    item.addEventListener('touchmove',function(){ clearTimeout(espera); },{passive:true});
+    item.addEventListener('touchend',function(){ clearTimeout(espera); });
+    item.addEventListener('touchcancel',function(){ clearTimeout(espera); });
+    item.addEventListener('contextmenu',function(e){ e.preventDefault(); abrirOpcoes(); });
+    item.onclick = function(e){
+      if (Date.now() < ignorarCliqueAte){ e.preventDefault(); e.stopPropagation(); return; }
+      location.hash = 'chat-' + c.id;
+    };
     $('lista').appendChild(item);
+    exibidas++;
   });
-  if (!conversas.length) $('lista').appendChild(el('div','item','Nenhuma conversa. Toque em Convidar.'));
+  if (!exibidas) $('lista').appendChild(el('div','item', conversas.length ? 'Nenhuma conversa visível. Toque em + para adicionar alguém.' : 'Nenhuma conversa. Toque em + para adicionar alguém.'));
 }
 
 function desenharMsgs(){
@@ -1456,7 +1533,7 @@ $('convidar').onclick = function(){
   });
 };
 $('novo').onclick = function(){
-  perguntar('Cole o link de convite que você recebeu', '', function(v){
+  perguntar('Cole o link de convite recebido ou o código do usuário (UID)', '', function(v){
     var g = v.match(/[?&]g=([A-Za-z0-9]+)/);
     if (g) return entrarGrupo(g[1]);
     var m = v.match(/[?&]c=([A-Za-z0-9]+)/);
