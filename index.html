@@ -55,6 +55,12 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
 #botoes .verde{background:#2e7d32}#botoes .vermelho{background:#c62828}
 #novogrupo{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:5}
 #novogrupo .caixa{max-height:85%;display:flex;flex-direction:column}
+#participantes{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;z-index:8}
+#participantes .caixa{max-height:80vh;display:flex;flex-direction:column}
+#listaParticipantes{overflow:auto;margin:10px 0}
+.participante{display:flex;align-items:center;gap:10px;padding:12px 8px;border-bottom:1px solid #eee;user-select:none;-webkit-user-select:none}
+.participante .info{flex:1}
+.participante .deletar{border:0;border-radius:8px;background:#c62828;color:white;padding:8px 12px}
 #gcontatos{overflow-y:auto;margin:6px 0}
 #gcontatos label{display:flex;align-items:center;padding:10px 4px;font-size:16px}
 #gcontatos input{width:22px;height:22px;margin:0 12px 0 0}
@@ -198,6 +204,15 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
     <div id="conteudoUnico" style="clear:both"></div>
   </div>
 </div>
+  <div id="participantes" class="oculta">
+    <div class="caixa">
+      <b>Participantes do grupo</b>
+      <p style="font-size:13px;color:#666;margin-top:6px">Segure o nome de alguém para ver as opções.</p>
+      <div id="listaParticipantes"></div>
+      <button id="trocarFotoGrupo" class="largo oculta">🖼️ Trocar foto do grupo</button>
+      <div style="text-align:right"><button id="fecharParticipantes">Fechar</button></div>
+    </div>
+  </div>
 
 <div id="modal" class="oculta">
   <div class="caixa">
@@ -729,20 +744,55 @@ function jpegFoto(arquivo){
 }
 var destinoFoto = '';
 $('mudarfoto').onclick = function(){ destinoFoto = 'perfil'; $('fotoarquivo').click(); };
-$('grupoajustes').onclick = function(){
-  if (!atual || !atual.grupo || atual.admin !== eu.uid) return;
-  var acoes = ['Trocar foto do grupo', 'Remover participante', 'Cancelar'];
-  var acao = prompt('Administração do grupo\n1. ' + acoes[0] + '\n2. ' + acoes[1] + '\n3. ' + acoes[2], '1');
-  if (acao === '1'){ destinoFoto = 'grupo'; $('fotoarquivo').click(); return; }
-  if (acao !== '2') return;
-  var participantes = atual.membros.filter(function(uid){ return uid !== eu.uid; });
-  if (!participantes.length) return alert('Não há outros participantes.');
-  var opcoes = participantes.map(function(uid, i){ return (i + 1) + '. ' + (atual.nomes[uid] || 'Participante'); }).join('\n');
-  var escolha = Number(prompt('Qual participante deseja remover?\n' + opcoes, '1'));
-  if (!escolha || escolha < 1 || escolha > participantes.length || Math.floor(escolha) !== escolha) return;
-  var removido = participantes[escolha - 1], nome = atual.nomes[removido] || 'este participante';
-  if (!confirm('Remover ' + nome + ' do grupo?')) return;
-  var grupo = atual, membros = grupo.membros.filter(function(uid){ return uid !== removido; });
+function abrirParticipantes(){
+  if (!atual || !atual.grupo) return;
+  $('trocarFotoGrupo').classList.toggle('oculta', atual.admin !== eu.uid);
+  desenharParticipantes();
+  $('participantes').classList.remove('oculta');
+}
+$('grupoajustes').onclick = abrirParticipantes;
+$('titulo').onclick = function(){ if (atual && atual.grupo) abrirParticipantes(); };
+$('foto').onclick = function(){ if (atual && atual.grupo) abrirParticipantes(); };
+$('fecharParticipantes').onclick = function(){ $('participantes').classList.add('oculta'); };
+$('participantes').onclick = function(e){ if (e.target === $('participantes')) $('participantes').classList.add('oculta'); };
+$('trocarFotoGrupo').onclick = function(){
+  $('participantes').classList.add('oculta');
+  destinoFoto = 'grupo';
+  $('fotoarquivo').click();
+};
+function desenharParticipantes(){
+  var grupo = atual;
+  if (!grupo || !grupo.grupo) return;
+  var lista = $('listaParticipantes');
+  lista.innerHTML = '';
+  grupo.membros.forEach(function(uid){
+    var linha = el('div','participante'), texto = el('div','info');
+    texto.appendChild(el('b','',grupo.nomes[uid] || 'Participante'));
+    if (uid === grupo.admin) texto.appendChild(el('span','',' · Admin'));
+    linha.appendChild(texto);
+    if (uid === eu.uid) linha.appendChild(el('span','','Você'));
+    var timer = null;
+    function revelar(){
+      if (uid === eu.uid || grupo.admin !== eu.uid) return;
+      if (!linha.querySelector('.deletar')){
+        var botao = el('button','deletar','Deletar');
+        botao.onclick = function(){ removerParticipante(uid, grupo); };
+        linha.appendChild(botao);
+      }
+    }
+    linha.addEventListener('touchstart',function(){ timer = setTimeout(revelar,550); },{passive:true});
+    linha.addEventListener('touchmove',function(){ clearTimeout(timer); },{passive:true});
+    linha.addEventListener('touchend',function(){ clearTimeout(timer); });
+    linha.addEventListener('touchcancel',function(){ clearTimeout(timer); });
+    linha.addEventListener('contextmenu',function(e){ e.preventDefault(); revelar(); });
+    lista.appendChild(linha);
+  });
+}
+function removerParticipante(removido, grupo){
+  if (!grupo || grupo.admin !== eu.uid || removido === eu.uid || !grupo.membros.includes(removido)) return;
+  var nome = grupo.nomes[removido] || 'este participante';
+  if (!confirm('Deletar ' + nome + ' do grupo?')) return;
+  var membros = grupo.membros.filter(function(uid){ return uid !== removido; });
   var novaChave = crypto.getRandomValues(new Uint8Array(32)), pubs = {}, nomes = {};
   Promise.all(membros.map(function(uid){
     if (uid === eu.uid){ pubs[uid] = par.pub; nomes[uid] = meuNome; return Promise.resolve(); }
@@ -758,8 +808,11 @@ $('grupoajustes').onclick = function(){
     })).then(function(){
       return doc(grupo.id).update({membros:membros, nomes:nomes, chaves:chaves});
     });
-  }).then(function(){ gchaves[grupo.id] = novaChave; }).catch(falhou);
-};
+  }).then(function(){
+    gchaves[grupo.id] = novaChave;
+    $('participantes').classList.add('oculta');
+  }).catch(falhou);
+}
 $('fotoarquivo').onchange = function(){
   var arquivo = this.files[0], alvo = destinoFoto, chat = atual; this.value = ''; destinoFoto = '';
   if (!arquivo || !alvo) return;
