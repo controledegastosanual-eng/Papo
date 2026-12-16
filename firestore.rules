@@ -40,6 +40,7 @@ service cloud.firestore {
         ||
         (resource.data.get('tipo', '') == 'grupo'
           && request.auth.uid in resource.data.membros
+          && !resource.data.get('deleting', false)
           && request.resource.data.tipo == 'grupo'
           && request.resource.data.admin == resource.data.admin
           && request.resource.data.membros == resource.data.membros
@@ -52,6 +53,13 @@ service cloud.firestore {
         ||
         (resource.data.get('tipo', '') == 'grupo'
           && request.auth.uid == resource.data.admin
+          && resource.data.get('deleting', false) == false
+          && request.resource.data.get('deleting', false) == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleting']))
+        ||
+        (resource.data.get('tipo', '') == 'grupo'
+          && request.auth.uid == resource.data.admin
+          && !resource.data.get('deleting', false)
           && request.resource.data.tipo == 'grupo'
           && request.resource.data.admin == resource.data.admin
           && request.resource.data.membros.hasAll(resource.data.membros)
@@ -62,6 +70,7 @@ service cloud.firestore {
         ||
         (resource.data.get('tipo', '') == 'grupo'
           && request.auth.uid == resource.data.admin
+          && !resource.data.get('deleting', false)
           && request.resource.data.tipo == 'grupo'
           && request.resource.data.admin == resource.data.admin
           && request.resource.data.membros.size() < resource.data.membros.size()
@@ -82,12 +91,17 @@ service cloud.firestore {
           && request.auth.uid in request.resource.data.pendentes
           && request.resource.data.pendentes.size() <= 20)
       );
+      allow delete: if request.auth != null
+        && resource.data.get('tipo', '') == 'grupo'
+        && request.auth.uid == resource.data.admin
+        && resource.data.get('deleting', false) == true;
 
       match /msgs/{msgId} {
         allow read: if request.auth != null
           && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.membros;
         allow create: if request.auth != null
           && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.membros
+          && !get(/databases/$(database)/documents/chats/$(chatId)).data.get('deleting', false)
           && request.resource.data.de == request.auth.uid
           && request.resource.data.keys().hasOnly(['de', 'c', 'iv', 't', 'u'])
           && (!('u' in request.resource.data) || request.resource.data.u is bool)
@@ -95,10 +109,15 @@ service cloud.firestore {
           && request.resource.data.c.size() <= 900000
           && request.resource.data.iv is bytes
           && request.resource.data.iv.size() == 12;
-        allow delete: if request.auth != null
-          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.membros
-          && resource.data.get('u', false) == true
-          && resource.data.de != request.auth.uid;
+        allow delete: if request.auth != null && (
+          (request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.membros
+            && resource.data.get('u', false) == true
+            && resource.data.de != request.auth.uid)
+          ||
+          (get(/databases/$(database)/documents/chats/$(chatId)).data.get('tipo', '') == 'grupo'
+            && get(/databases/$(database)/documents/chats/$(chatId)).data.get('deleting', false) == true
+            && get(/databases/$(database)/documents/chats/$(chatId)).data.admin == request.auth.uid)
+        );
       }
     }
   }
