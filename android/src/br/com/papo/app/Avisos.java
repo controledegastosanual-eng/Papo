@@ -19,7 +19,8 @@ class Avisos {
                 Class<?> tipo = Class.forName("android.app.NotificationChannel");
                 Object ch = tipo.getConstructor(String.class, CharSequence.class, int.class).newInstance(canal, nomeCanal, importancia);
                 if (som != null) {
-                    AudioAttributes uso = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE).build();
+                    int categoria = canal.startsWith("chamadas") ? AudioAttributes.USAGE_NOTIFICATION_RINGTONE : AudioAttributes.USAGE_NOTIFICATION;
+                    AudioAttributes uso = new AudioAttributes.Builder().setUsage(categoria).build();
                     tipo.getMethod("setSound", Uri.class, AudioAttributes.class).invoke(ch, som, uso);
                 }
                 if (importancia >= 4) tipo.getMethod("enableVibration", boolean.class).invoke(ch, true);

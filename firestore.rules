@@ -26,6 +26,14 @@ service cloud.firestore {
         (resource.data.get('tipo', '') != 'grupo'
           && request.auth.uid in resource.data.membros
           && request.resource.data.membros == resource.data.membros
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['ultima', 'de', 't', 'lido', 'apagadas', 'ocultas', 'chamada', 'nomes', 'fotos', 'prova', 'piv'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['nomes'])
+            || request.resource.data.get('nomes', {}).diff(resource.data.get('nomes', {}))
+              .affectedKeys().hasOnly([request.auth.uid]))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['fotos'])
+            || request.resource.data.get('fotos', {}).diff(resource.data.get('fotos', {}))
+              .affectedKeys().hasOnly([request.auth.uid]))
           && (!('prova' in resource.data)
               || (request.resource.data.prova == resource.data.prova
                   && request.resource.data.piv == resource.data.piv)))
@@ -34,12 +42,43 @@ service cloud.firestore {
           && request.auth.uid in resource.data.membros
           && request.resource.data.tipo == 'grupo'
           && request.resource.data.admin == resource.data.admin
+          && request.resource.data.membros == resource.data.membros
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['ultima', 'de', 't', 'lido', 'apagadas', 'ocultas', 'nomes'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['nomes'])
+            || request.resource.data.get('nomes', {}).diff(resource.data.get('nomes', {}))
+              .affectedKeys().hasOnly([request.auth.uid]))
+        )
+        ||
+        (resource.data.get('tipo', '') == 'grupo'
+          && request.auth.uid == resource.data.admin
+          && request.resource.data.tipo == 'grupo'
+          && request.resource.data.admin == resource.data.admin
           && request.resource.data.membros.hasAll(resource.data.membros)
-          && request.resource.data.membros.size() <= 50)
+          && request.resource.data.membros.size() <= 50
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['membros', 'nomes', 'chaves', 'pendentes', 'ultima', 'de',
+              't', 'lido', 'apagadas', 'ocultas', 'nome', 'foto', 'chamada']))
+        ||
+        (resource.data.get('tipo', '') == 'grupo'
+          && request.auth.uid == resource.data.admin
+          && request.resource.data.tipo == 'grupo'
+          && request.resource.data.admin == resource.data.admin
+          && request.resource.data.membros.size() < resource.data.membros.size()
+          && resource.data.membros.hasAll(request.resource.data.membros)
+          && request.auth.uid in request.resource.data.membros
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['membros', 'nomes', 'chaves'])
+          && request.resource.data.get('nomes', {}).keys().hasAll(request.resource.data.membros)
+          && request.resource.data.get('nomes', {}).keys().size() == request.resource.data.membros.size()
+          && request.resource.data.get('chaves', {}).keys().hasAll(request.resource.data.membros)
+          && request.resource.data.get('chaves', {}).keys().size() == request.resource.data.membros.size())
         ||
         (resource.data.get('tipo', '') == 'grupo'
           && !(request.auth.uid in resource.data.membros)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pendentes'])
+          && request.resource.data.pendentes.hasAll(resource.data.get('pendentes', []))
+          && request.resource.data.pendentes.size() <= resource.data.get('pendentes', []).size() + 1
           && request.auth.uid in request.resource.data.pendentes
           && request.resource.data.pendentes.size() <= 20)
       );
@@ -50,11 +89,16 @@ service cloud.firestore {
         allow create: if request.auth != null
           && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.membros
           && request.resource.data.de == request.auth.uid
-          && request.resource.data.keys().hasOnly(['de', 'c', 'iv', 't'])
+          && request.resource.data.keys().hasOnly(['de', 'c', 'iv', 't', 'u'])
+          && (!('u' in request.resource.data) || request.resource.data.u is bool)
           && request.resource.data.c is bytes
           && request.resource.data.c.size() <= 900000
           && request.resource.data.iv is bytes
           && request.resource.data.iv.size() == 12;
+        allow delete: if request.auth != null
+          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.membros
+          && resource.data.get('u', false) == true
+          && resource.data.de != request.auth.uid;
       }
     }
   }

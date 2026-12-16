@@ -15,7 +15,7 @@ import java.io.OutputStream;
 
 public class Principal extends Activity {
     private static final String SITE = "https://controledegastosanual-eng.github.io/Papo/";
-    private static final int ESCOLHER = 1, SALVAR = 2;
+    private static final int ESCOLHER = 1, SALVAR = 2, SOM = 3;
     private WebView tela;
     private ValueCallback<Uri[]> retorno;
     private byte[] pendente;
@@ -101,14 +101,30 @@ public class Principal extends Activity {
         @JavascriptInterface
         public void notificar(String nome, String texto) {
             if (naTela) return;
-            avisos().notify(nome.hashCode() | 16, Avisos.criar(Principal.this, "mensagens", "Mensagens", 4, null)
+            String selecionado = getPreferences(MODE_PRIVATE).getString("somNotificacao", "");
+            Uri som = selecionado.length() == 0 ? RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION) : Uri.parse(selecionado);
+            String canal = "mensagens_" + Integer.toHexString(selecionado.hashCode());
+            avisos().notify(nome.hashCode() | 16, Avisos.criar(Principal.this, canal, "Mensagens", 4, som)
                 .setContentTitle(nome).setContentText(texto).setAutoCancel(true).build());
         }
         @JavascriptInterface
-        public void chamada(String nome) {
+        public void escolherSom() {
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    Intent i = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
+                    i.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_NOTIFICATION);
+                    i.putExtra(RingtoneManager.EXTRA_RINGTONE_TITLE, "Som de notificação do Papo");
+                    i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, true);
+                    i.putExtra(RingtoneManager.EXTRA_RINGTONE_DEFAULT_URI, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION));
+                    try { startActivityForResult(i, SOM); } catch (Exception e) { avisar("Não foi possível abrir os sons."); }
+                }
+            });
+        }
+        @JavascriptInterface
+        public void chamada(String nome, boolean video) {
             if (naTela) return;
             Notification n = Avisos.criar(Principal.this, "chamadas", "Chamadas", 4, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
-                .setContentTitle(nome).setContentText("Chamada de vídeo. Toque para atender.").setAutoCancel(true).build();
+                .setContentTitle(nome).setContentText((video ? "Chamada de vídeo" : "Chamada de áudio") + ". Toque para atender.").setAutoCancel(true).build();
             n.flags |= Notification.FLAG_INSISTENT;
             avisos().notify(Avisos.CHAMADA, n);
         }
@@ -139,7 +155,14 @@ public class Principal extends Activity {
     @Override
     protected void onActivityResult(int pedido, int resultado, Intent dados) {
         Uri uri = (resultado == RESULT_OK && dados != null) ? dados.getData() : null;
-        if (pedido == ESCOLHER && retorno != null) {
+        if (pedido == SOM) {
+            if (resultado == RESULT_OK && dados != null) {
+                Uri selecionado = (Uri) dados.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+                if (selecionado == null) selecionado = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                getPreferences(MODE_PRIVATE).edit().putString("somNotificacao", selecionado.toString()).apply();
+                avisar("Som de notificação atualizado.");
+            }
+        } else if (pedido == ESCOLHER && retorno != null) {
             retorno.onReceiveValue(uri == null ? null : new Uri[] { uri });
             retorno = null;
         } else if (pedido == SALVAR) {
