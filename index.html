@@ -42,6 +42,11 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
 .balao a{color:#333;text-decoration:none;word-break:break-all}
 .balao{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .balao.sumiu{font-style:italic;color:#777}
+.balao.selecionado{outline:3px solid #5b3cc4;outline-offset:2px}
+#selecoes{display:flex;align-items:center;gap:6px;padding:6px;background:#fff;border-bottom:1px solid #ddd}
+#selecoes span{flex:1;font-size:13px}
+#selecoes button{border:0;border-radius:8px;padding:8px;background:#f1f1f4}
+#selecoes .perigo{color:#c62828}
 #menu{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;z-index:6}
 #menu div{width:100%;background:#fff;border-radius:16px 16px 0 0;padding:8px}
 #menu button{display:block;width:100%;padding:16px;border:0;background:none;font-size:16px;text-align:left}
@@ -110,6 +115,12 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
     <h1 id="titulo"></h1>
     <button id="conv" class="oculta" aria-label="Convidar para o grupo">➕</button><button id="grupoajustes" class="oculta" aria-label="Administrar grupo">⚙️</button><button id="ligaraudio" aria-label="Chamada de áudio">📞</button><button id="ligar" aria-label="Chamada de vídeo">📹</button>
   </header>
+  <div id="selecoes" class="oculta">
+    <span id="selecaoQtd"></span>
+    <button id="selecaoMim">Apagar para mim</button>
+    <button id="selecaoTodos" class="perigo">Apagar para todos</button>
+    <button id="selecaoCancelar">Cancelar</button>
+  </div>
   <div id="msgs"></div>
   <label style="align-self:flex-end;background:#fff9;padding:3px 8px;border-radius:10px;font-size:12px"><input id="unica" type="checkbox"> Anexo para abrir uma vez</label>
   <div id="emojis" class="oculta"></div>
@@ -193,6 +204,7 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
 <div id="menu" class="oculta">
   <div>
     <button id="mcopiar">📋 Copiar texto</button>
+    <button id="mselecionar">☑️ Selecionar mensagens</button>
     <button id="mmim" class="perigo">🗑️ Apagar para mim</button>
     <button id="mtodos" class="perigo">🗑️ Apagar para todos</button>
     <button id="mcancelar">Cancelar</button>
@@ -210,6 +222,7 @@ header .avatar{width:38px;height:38px;font-size:17px;margin:0 10px 0 2px}
       <p style="font-size:13px;color:#666;margin-top:6px">Segure o nome de alguém para ver as opções.</p>
       <div id="listaParticipantes"></div>
       <button id="trocarFotoGrupo" class="largo oculta">🖼️ Trocar foto do grupo</button>
+      <button id="excluirGrupo" class="largo oculta" style="color:#c62828">🗑️ Excluir grupo para todos</button>
       <div style="text-align:right"><button id="fecharParticipantes">Fechar</button></div>
     </div>
   </div>
@@ -553,7 +566,7 @@ auth.onAuthStateChanged(function(u){
       var x = d.data({serverTimestamps:'estimate'});
       var outro = x.membros[0] === u.uid ? x.membros[1] : x.membros[0];
       var lido = x.lido || {}, grupo = x.tipo === 'grupo';
-      var c = { id:d.id, outro:grupo ? '' : outro, grupo:grupo, admin:x.admin || '', foto:x.foto || '', fotos:x.fotos || {}, chaves:x.chaves || {}, pendentes:x.pendentes || [], membros:x.membros, nomes:x.nomes || {},
+      var c = { id:d.id, outro:grupo ? '' : outro, grupo:grupo, admin:x.admin || '', deleting:!!x.deleting, foto:x.foto || '', fotos:x.fotos || {}, chaves:x.chaves || {}, pendentes:x.pendentes || [], membros:x.membros, nomes:x.nomes || {},
                 nome:grupo ? (x.nome || 'Grupo') : ((x.nomes && x.nomes[outro]) || 'Contato'), ultima:x.ultima || '', t:x.t || null, de:x.de || '',
                 chamada:x.chamada || null, apagadas:x.apagadas || {}, ocultas:(x.ocultas || {})[u.uid] || {}, euLi:milis(lido[u.uid]), eleLeu:grupo ? 0 : milis(lido[outro]) };
       novos[c.id] = milis(c.t);
@@ -747,6 +760,8 @@ $('mudarfoto').onclick = function(){ destinoFoto = 'perfil'; $('fotoarquivo').cl
 function abrirParticipantes(){
   if (!atual || !atual.grupo) return;
   $('trocarFotoGrupo').classList.toggle('oculta', atual.admin !== eu.uid);
+  $('excluirGrupo').classList.toggle('oculta', atual.admin !== eu.uid);
+  $('excluirGrupo').textContent = atual.deleting ? '🗑️ Continuar exclusão do grupo' : '🗑️ Excluir grupo para todos';
   desenharParticipantes();
   $('participantes').classList.remove('oculta');
 }
@@ -760,6 +775,37 @@ $('trocarFotoGrupo').onclick = function(){
   destinoFoto = 'grupo';
   $('fotoarquivo').click();
 };
+$('excluirGrupo').onclick = function(){ if (atual) excluirGrupo(atual); };
+function excluirGrupo(grupo){
+  if (!grupo || !grupo.grupo || grupo.admin !== eu.uid) return;
+  var inicio = grupo.deleting || confirm('Excluir "' + grupo.nome + '" para todos os participantes? Essa ação não pode ser desfeita.');
+  if (!inicio) return;
+  var ref = doc(grupo.id);
+  var bloquear = grupo.deleting ? Promise.resolve() : ref.update({deleting:true});
+  bloquear.then(function(){
+    grupo.deleting = true;
+    $('excluirGrupo').textContent = 'Excluindo...';
+    $('excluirGrupo').disabled = true;
+    function apagarLote(){
+      return ref.collection('msgs')
+        .orderBy(firebase.firestore.FieldPath.documentId()).limit(200).get()
+        .then(function(q){
+          if (q.empty) return;
+          var lote = db.batch();
+          q.docs.forEach(function(d){ lote.delete(d.ref); });
+          return lote.commit().then(apagarLote);
+        });
+    }
+    return apagarLote().then(function(){ return ref.delete(); });
+  }).then(function(){
+    $('participantes').classList.add('oculta');
+    if (location.hash === '#chat-' + grupo.id) location.hash = '';
+  }).catch(function(e){
+    $('excluirGrupo').disabled = false;
+    $('excluirGrupo').textContent = '🗑️ Continuar exclusão do grupo';
+    falhou(e);
+  });
+}
 function desenharParticipantes(){
   var grupo = atual;
   if (!grupo || !grupo.grupo) return;
@@ -1015,7 +1061,12 @@ function desenharMsgs(){
     }
     deAntes = m.de;
     var apagada = !!apagadas[m.id];
+    if (selecionadas[m.id]) b.className += ' selecionado';
     segurar(b, m, apagada);
+    if (!apagada) b.addEventListener('click',function(e){
+      if (!selecionando || e.target.closest('audio,video')) return;
+      e.preventDefault(); e.stopPropagation(); alternarSelecao(m.id);
+    });
     if (apagada){ b.className += ' sumiu'; b.appendChild(document.createTextNode('🚫 Mensagem apagada')); }
     else if (v.unica && meu) b.appendChild(document.createTextNode('👁️ Anexo de visualização única'));
     else if (v.unica){ var abrirUnica = el('button','','👁️ Abrir uma vez'); abrirUnica.style.cssText = 'border:0;background:#f1f1f4;border-radius:8px;padding:10px;font-size:15px'; abrirUnica.onclick = function(){ abrirAnexoUnico(m); }; b.appendChild(abrirUnica); }
@@ -1047,18 +1098,74 @@ function desenharMsgs(){
     b.appendChild(p);
     caixa.appendChild(b);
   });
+  atualizarSelecao();
   if (noFim || primeira) descer(); else caixa.scrollTop = antes;
 }
 /* ---------- apagar mensagens (segurar o balão) ---------- */
-var escolhida = null;
+var escolhida = null, selecionando = false, selecionadas = {};
+function limparSelecao(){
+  selecionando = false; selecionadas = {};
+  $('selecoes').classList.add('oculta');
+  desenharMsgs();
+}
+function atualizarSelecao(){
+  var encontrados = {}, ids;
+  msgs.forEach(function(m){ encontrados[m.id] = m; });
+  Object.keys(selecionadas).forEach(function(id){
+    if (!encontrados[id] || (atual && (atual.apagadas[id] || (atual.ocultas && atual.ocultas[id]))))
+      delete selecionadas[id];
+  });
+  ids = Object.keys(selecionadas);
+  $('selecoes').classList.toggle('oculta', !selecionando);
+  $('selecaoQtd').textContent = ids.length + (ids.length === 1 ? ' selecionada' : ' selecionadas');
+  var todasMinhas = ids.length > 0 && ids.every(function(id){
+    var m = encontrados[id];
+    return !!m && m.de === eu.uid && !(atual && atual.apagadas[m.id]);
+  });
+  $('selecaoTodos').classList.toggle('oculta', !todasMinhas);
+  $('selecaoMim').disabled = ids.length === 0;
+  $('selecaoTodos').disabled = !todasMinhas;
+}
+function alternarSelecao(id){
+  if (!selecionando) return;
+  if (selecionadas[id]) delete selecionadas[id]; else selecionadas[id] = true;
+  atualizarSelecao(); desenharMsgs();
+}
+function iniciarSelecao(m){
+  if (!m || (atual && atual.apagadas[m.id])) return;
+  selecionando = true; selecionadas[m.id] = true;
+  fecharMenu(); atualizarSelecao(); desenharMsgs();
+}
+function apagarSelecionadas(campo){
+  var ids = Object.keys(selecionadas);
+  if (!atual || !ids.length) return;
+  if (campo === 'apagadas' && !ids.every(function(id){
+    var m = msgs.filter(function(x){ return x.id === id; })[0];
+    return m && m.de === eu.uid && !atual.apagadas[m.id];
+  })) return alert('Só é possível apagar para todos mensagens enviadas por você.');
+  if (campo === 'apagadas' && !confirm('Apagar ' + ids.length + ' mensagem(ns) para todos?')) return;
+  var ref = doc(atual.id), prefixo = campo === 'apagadas' ? 'apagadas.' : 'ocultas.' + eu.uid + '.';
+  var lotes = [];
+  for (var i = 0; i < ids.length; i += 150) lotes.push(ids.slice(i, i + 150));
+  limparSelecao();
+  return lotes.reduce(function(p, parte){
+    return p.then(function(){
+      var update = {};
+      parte.forEach(function(id){ update[prefixo + id] = true; });
+      return ref.update(update);
+    });
+  }, Promise.resolve()).catch(falhou);
+}
 function marcas(c){ return Object.keys(c.apagadas).join() + '|' + Object.keys(c.ocultas).join(); }
 function segurar(b, m, apagada){
   var espera = null, abriu = false, x = 0, y = 0;
   function cancelar(){ clearTimeout(espera); }
   function abrir(){
+    if (selecionando) return;
     cancelar(); abriu = true; escolhida = m;
     $('mcopiar').classList.toggle('oculta', apagada || !m.v.texto);
     $('mtodos').classList.toggle('oculta', apagada || m.de !== eu.uid);
+    $('mselecionar').classList.toggle('oculta', apagada);
     $('menu').classList.remove('oculta');
   }
   b.addEventListener('touchstart', function(e){
@@ -1078,6 +1185,10 @@ function apagar(campo){
   fecharMenu();
   db.collection('chats').doc(atual.id).update(o).catch(falhou);
 }
+$('mselecionar').onclick = function(){ iniciarSelecao(escolhida); };
+$('selecaoMim').onclick = function(){ apagarSelecionadas('ocultas'); };
+$('selecaoTodos').onclick = function(){ apagarSelecionadas('apagadas'); };
+$('selecaoCancelar').onclick = limparSelecao;
 $('mcancelar').onclick = fecharMenu;
 $('menu').onclick = function(e){ if (e.target === $('menu')) fecharMenu(); };
 $('mmim').onclick = function(){ apagar('ocultas.' + eu.uid); };
@@ -1177,6 +1288,8 @@ function rota(){
   $('inicio').classList.toggle('oculta', !!c || config);
   if (mudou){
     vez++; marcado = 0;
+    selecionando = false; selecionadas = {};
+    $('selecoes').classList.add('oculta');
     if (gravacao) gravacao.recorder.stop();
     if (pararMsgs){ pararMsgs(); pararMsgs = null; }
     msgs = []; limparVistos(); $('msgs').innerHTML = ''; $('texto').value = ''; $('emojis').classList.add('oculta');
